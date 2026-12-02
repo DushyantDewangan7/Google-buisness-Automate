@@ -317,6 +317,29 @@ test('the public map can be filtered by kind of place', async () => {
   assert.equal((await api('GET', '/api/listings?type=car')).status, 400);
 });
 
+test('will not start on a port another program already answers on, even one listening on every address', async () => {
+  // e.g. a FastAPI dev server on 0.0.0.0:8000. On Windows a second program can still bind 127.0.0.1:8000
+  // and would silently take localhost traffic away from it.
+  const net = require('node:net');
+  const other = net.createServer((s) => { s.on('error', () => {}); s.end('another app'); });
+  const port = await freePort();
+  await new Promise((r) => other.listen(port, '0.0.0.0', r));
+  let started = null;
+  let error = null;
+  try {
+    started = await startServer({
+      databaseUrl: pg.url, port,
+      config: { clientId: 'cid', clientSecret: 'csecret', redirectUri: `http://localhost:${port}${CALLBACK}`, uploadsDir: uploads },
+    });
+  } catch (e) {
+    error = e;
+  } finally {
+    await started?.close();
+    await new Promise((r) => other.close(r));
+  }
+  assert.match(error?.message || 'it started anyway', /port \d+ is busy/);
+});
+
 test('signing out ends the session', async () => {
   const alice = await login('alice');
   assert.equal((await api('POST', '/auth/logout', { cookie: alice })).status, 204);

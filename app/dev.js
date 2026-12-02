@@ -1,13 +1,15 @@
 'use strict';
 /*
  * `npm run app`: start the listings app on the sign-in return address (localhost:8000).
- * Without DATABASE_URL it starts a local Postgres that keeps its data in .pgdata-app/ between runs.
+ * Without DATABASE_URL it starts a local Postgres that keeps its data in .pgdata-app/ between runs,
+ * and stops it again when the app stops (Ctrl+C) or cannot start.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const util = require('node:util');
 
 const root = path.join(__dirname, '..');
+let localDb = null;
 
 async function startLocalPostgres() {
   const { default: EmbeddedPostgres } = await import('embedded-postgres');
@@ -21,15 +23,11 @@ async function startLocalPostgres() {
   if (fresh) await pg.initialise();
   await pg.start();
   if (fresh) await pg.createDatabase('lanemap');
-  const stop = async () => {
-    await pg.stop().catch(() => {});
-    process.exit(0);
-  };
-  process.on('SIGINT', stop);
-  process.on('SIGTERM', stop);
   console.log(`Local database running (data kept in .pgdata-app/, port ${port}).`);
-  return `postgres://lanemap:lanemap@localhost:${port}/lanemap`;
+  return { url: `postgres://lanemap:lanemap@localhost:${port}/lanemap`, stop: () => pg.stop().catch(() => {}) };
 }
+
+// Ctrl+C: embedded-postgres stops its own cluster on SIGINT/SIGTERM before the process exits, so no handler here.
 
 (async () => {
   const envFile = process.env.ENV_FILE || path.join(root, '.env');
@@ -38,9 +36,14 @@ async function startLocalPostgres() {
       if (process.env[k] === undefined) process.env[k] = v;
     }
   }
-  if (!process.env.DATABASE_URL) process.env.DATABASE_URL = await startLocalPostgres();
+  if (!process.env.DATABASE_URL) {
+    localDb = await startLocalPostgres();
+    process.env.DATABASE_URL = localDb.url;
+  }
   await require('./server.js').main();
-})().catch((e) => {
+  if (process.exitCode && localDb) await localDb.stop(); // the app did not start: don't leave the database running
+})().catch(async (e) => {
   console.error(`Could not start: ${e.message}`);
-  process.exit(1);
+  process.exitCode = 1;
+  if (localDb) await localDb.stop();
 });
