@@ -5,6 +5,7 @@
  */
 const fs = require('node:fs');
 const http = require('node:http');
+const net = require('node:net');
 const path = require('node:path');
 const util = require('node:util');
 const express = require('express');
@@ -364,6 +365,18 @@ function createApp({ db, config: rawConfig }) {
 
 // ---------- start ----------
 
+/** True when something accepts a TCP connection on host:port within half a second. */
+function answers(port, host) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ port, host });
+    socket.unref();
+    socket.on('error', () => resolve(false)); // resolve only counts once; later errors are ignored
+    socket.setTimeout(500, () => { socket.destroy(); resolve(false); });
+    // close politely (FIN, not a reset) so the other app sees an ordinary empty connection
+    socket.once('connect', () => { socket.setTimeout(0); socket.end(); resolve(true); });
+  });
+}
+
 async function startServer({ databaseUrl, config, port, host }) {
   const { Pool } = require('pg');
   const db = new Pool({ connectionString: databaseUrl, max: 10, connectionTimeoutMillis: 5000 });
@@ -372,6 +385,15 @@ async function startServer({ databaseUrl, config, port, host }) {
   fs.mkdirSync(config.uploadsDir, { recursive: true });
   const app = createApp({ db, config });
   const hosts = host ? [host] : ['127.0.0.1', '::1'];
+  const busy = new Error(`port ${port} is busy — stop the other app using it (the sign-in return address needs this port)`);
+  // Windows lets us bind 127.0.0.1:port even when another app listens on 0.0.0.0:port, and we would then take its
+  // localhost traffic. So first ask: does anything already answer there?
+  for (const h of hosts) {
+    if (await answers(port, h)) {
+      await db.end();
+      throw busy;
+    }
+  }
   const servers = [];
   for (const h of hosts) {
     const server = http.createServer(app);
@@ -385,7 +407,7 @@ async function startServer({ databaseUrl, config, port, host }) {
       if (h === '::1' && (e.code === 'EADDRNOTAVAIL' || e.code === 'EAFNOSUPPORT')) continue; // no IPv6 loopback
       await Promise.all(servers.map((s) => new Promise((r) => s.close(r))));
       await db.end();
-      if (e.code === 'EADDRINUSE') throw new Error(`port ${port} is busy — stop the other app using it (the sign-in return address needs this port)`);
+      if (e.code === 'EADDRINUSE') throw busy;
       throw e;
     }
   }
