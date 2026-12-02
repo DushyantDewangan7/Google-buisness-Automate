@@ -1,0 +1,15 @@
+# Local Postgres for ShopMap Ready:  docker compose up -d
+# then in .env:  DATABASE_URL=postgres://shopmap:shopmap@localhost:5432/shopmap
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: shopmap
+      POSTGRES_PASSWORD: shopmap
+      POSTGRES_DB: shopmap
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - shopmap-pg:/var/lib/postgresql/data
+volumes:
+  shopmap-pg:

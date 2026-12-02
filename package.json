@@ -1,0 +1,22 @@
+{
+  "name": "shopmap-ready",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reads a hand-collected street audit of one lane and prints a Google Business Profile launch kit for one shopkeeper on it.",
+  "main": "shopmap.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "node shopmap.js --data data.csv --target target_profile.csv",
+    "badrows": "node shopmap.js --data tests/bad_rows.csv --no-db",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^19.0.0-beta.20"
+  }
+}
