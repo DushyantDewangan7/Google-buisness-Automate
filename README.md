@@ -17,6 +17,43 @@ profile (`target_profile.csv`), and prints a Google Business Profile launch kit:
 Output: a terminal summary plus `output/launch_kit.html` (inline CSS, A4-friendly, no CDN). Every run is also saved to
 Postgres when `DATABASE_URL` is set.
 
+## LaneMap: post a place, the admin approves it, it shows on the map
+
+A web app where anyone can put a shop, a home for rent (To-Let) or any other place on an OpenStreetMap map. Sign in
+with Google, add 1–5 photos, set the pin, fill in the address and details, and send it. The pin can come from the
+photo's GPS, your current location, an address search, or a tap on the map. The place shows on the public map once
+the admin approves it.
+
+```bash
+npm install
+npm run app        # http://localhost:8000
+```
+
+- `/`: the public map. Filter by Shops, To-Let or Other; tap a board to see photos, Call, WhatsApp and directions.
+- `/post`: post a place (needs Google sign-in).
+- `/mine`: your places with their status (Waiting, On the map, Not approved plus the admin's reason). Edit and send again, or delete.
+- `/admin`: the admin's queue. Approve, reject with a reason, or take down a place that is already live.
+
+It reads these keys from `.env`. Real environment variables win, and `ENV_FILE` points to a different file.
+
+| Key | |
+|---|---|
+| `GBP_OAUTH_CLIENT_ID`, `GBP_OAUTH_CLIENT_SECRET` | the Google OAuth client, used for sign-in only (scopes `openid email profile`) |
+| `GBP_OAUTH_REDIRECT_URI` | the redirect URI registered on the OAuth client, e.g. `http://localhost:8000/oauth/callback`; the app serves that path and listens on its port |
+| `ADMIN_EMAIL` | the Google account that reviews listings. Without it nobody can approve anything |
+| `DATABASE_URL` | optional with `npm run app`: without it a local Postgres starts and keeps its data in `.pgdata-app/` |
+| `UPLOADS_DIR` | optional; photos go to `uploads/` by default |
+| `HOST` | optional; by default the app listens on this computer only (127.0.0.1 and ::1) |
+| `APP_NAME`, `MAP_TILE_URL` | optional; default `LaneMap` and OpenStreetMap's standard tiles |
+
+- Port 8000 must be free: it is the address Google sends people back to after sign-in.
+- While the OAuth consent screen is in *Testing*, only the test users listed on it can sign in.
+- Map tiles come from `tile.openstreetmap.org` (no key). Its usage policy suits light use. For real traffic, set
+  `MAP_TILE_URL` to a tile provider you pay for or host yourself.
+- Address search and "Fill the address from the pin" call OpenStreetMap's Nominatim from the browser, one request per click.
+- Photos must be JPG or PNG, up to 8 MB each. The browser shrinks them to 1600 px. The server strips location and
+  other metadata before saving. Photos of a place that is not approved are visible only to its owner and the admin.
+
 ## Run
 
 Node 20.12+ (built and tested on Node 24).
@@ -142,6 +179,12 @@ node shopmap.js --target target_profile.gbp.csv   # run the seven checks on what
 | `data.csv`, `target_profile.csv` | the walk (header rows only until typed up) |
 | `tests/bad_rows.csv` | three good rows + the six deliberate breakages |
 | `tests/fixtures/` | synthetic lane and profiles for the tests — not fieldwork |
+| `app/server.js` | LaneMap: Google sign-in, sessions, listings and admin API, page and photo serving |
+| `app/store.js`, `app/listings.js`, `app/photos.js`, `app/auth.js` | LaneMap's Postgres store, form rules, photo checks and metadata stripping, Google sign-in |
+| `app/dev.js` | `npm run app`: loads `.env`, starts a local Postgres if `DATABASE_URL` is unset, then the server |
+| `app/public/` | the four pages (map, post, my places, admin) with their CSS and JS; no build step |
+| `tests/app/` | LaneMap tests: photos, form rules, and the whole API against a real Postgres and a fake Google |
+| `docs/superpowers/specs/` | LaneMap's design notes |
 | `output/launch_kit.html` | the printed kit |
 
 ## What this gets wrong
