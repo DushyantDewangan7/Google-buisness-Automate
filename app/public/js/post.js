@@ -135,13 +135,14 @@
     state.pinSource = source;
     if (!marker) {
       marker = L.marker(state.pin, { draggable: true, icon: App.pinIcon(previewListing(), 'drag'), title: 'Drag to the exact door', keyboard: true, autoPan: true }).addTo(pickMap);
-      marker.on('dragend', function () { state.pin = marker.getLatLng(); state.pinSource = 'manual'; showPinStatus('manual'); });
+      marker.on('dragend', function () { state.pin = marker.getLatLng(); state.pinSource = 'manual'; showPinStatus('manual'); addressFromMap(); });
     } else {
       marker.setLatLng(state.pin);
     }
     pickMap.setView(state.pin, zoom || Math.max(pickMap.getZoom(), 17));
     showPinStatus(source);
     setError('location', null);
+    if (source !== 'saved') addressFromMap(); // a saved place keeps its saved address until the pin moves
   }
   function showPinStatus(source) {
     var s = $('pin-status');
@@ -172,7 +173,8 @@
     var b = $('search-button');
     b.disabled = true;
     var bounds = pickMap.getBounds().pad(2);
-    var url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=en&q=' + encodeURIComponent(q) +
+    // India only: without it, "Benz Circle" lists streets in Alaska and Minnesota before Vijayawada's
+    var url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=en&countrycodes=in&q=' + encodeURIComponent(q) +
       '&viewbox=' + [bounds.getWest(), bounds.getNorth(), bounds.getEast(), bounds.getSouth()].map(function (n) { return n.toFixed(4); }).join(',');
     try {
       var found = await (await fetch(url)).json();
@@ -194,20 +196,55 @@
   $('search-button').addEventListener('click', search);
   $('search').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); search(); } });
 
-  $('fill-address').addEventListener('click', async function () {
-    if (!state.pin) return setError('location', 'Put the pin on the map first.');
+  // ---------- address from the pin (OpenStreetMap reverse lookup: one request per pin move) ----------
+  var autoAddress = $('auto-address');
+  var addressStatus = $('address-status');
+  var ADDRESS = AddressFill.FIELDS;
+  var typed = {}; // address fields the person typed in: the map never overwrites them; emptying one hands it back
+  ADDRESS.forEach(function (f) {
+    $(f).addEventListener('input', function () { typed[f] = $(f).value.trim() !== ''; });
+  });
+  function sayAddress(text) {
+    addressStatus.textContent = text || '';
+    addressStatus.hidden = !text;
+  }
+  var lookupTimer = null;
+  var lookupSeq = 0; // an answer that arrives after the pin moved again is ignored
+  function addressFromMap(now) {
+    clearTimeout(lookupTimer);
+    lookupSeq++;
+    if (!autoAddress.checked || !state.pin) return;
+    if (ADDRESS.every(function (f) { return typed[f]; })) return sayAddress('The address stays as you wrote it.');
+    lookupTimer = setTimeout(lookUpAddress, now ? 0 : 700);
+  }
+  async function lookUpAddress() {
+    var seq = ++lookupSeq;
+    var pin = state.pin;
+    sayAddress('Finding the address for this spot…');
     try {
-      var r = await (await fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&accept-language=en&lat=' + state.pin.lat + '&lon=' + state.pin.lng)).json();
-      var a = r.address || {};
-      var filled = 0;
-      function fill(id, value) { if (value && !$(id).value.trim()) { $(id).value = value; filled++; } }
-      fill('address_line', [a.house_number, a.road, a.neighbourhood || a.suburb].filter(Boolean).join(', '));
-      fill('city', a.city || a.town || a.village || a.county);
-      if (/^\d{6}$/.test(a.postcode || '')) fill('pincode', a.postcode);
-      App.toast(filled ? 'Address filled from the map. Check it and add the door number.' : 'Nothing new to fill. Type the address yourself.');
+      var r = await (await fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&accept-language=en&lat=' +
+        pin.lat.toFixed(6) + '&lon=' + pin.lng.toFixed(6))).json();
+      if (seq !== lookupSeq || !autoAddress.checked) return;
+      var current = {};
+      ADDRESS.forEach(function (f) { current[f] = $(f).value; });
+      var m = AddressFill.merge(current, AddressFill.fromNominatim(r.address), typed);
+      ADDRESS.forEach(function (f) {
+        $(f).value = m.values[f];
+        if (m.values[f]) setError(f, null);
+      });
+      sayAddress(m.filled
+        ? 'Address filled from the map. Check it, and add the door number if it is missing.' + (m.kept ? ' What you typed is kept.' : '')
+        : 'The map has no address for this spot. Type it yourself.');
     } catch (e) {
-      App.toast('Could not look up the address. Type it yourself.');
+      if (seq === lookupSeq) sayAddress('Could not look up the address. Type it yourself.');
     }
+  }
+  autoAddress.addEventListener('change', function () {
+    $('auto-address-hint').textContent = autoAddress.checked
+      ? 'Moving the pin fills the address. Anything you type stays as you typed it.'
+      : 'The address stays as you type it, wherever the pin is.';
+    addressFromMap(true);
+    if (!autoAddress.checked) sayAddress(null);
   });
 
   // ---------- details ----------
@@ -287,6 +324,7 @@
     $('submit').textContent = 'Save and send for review';
     form.querySelector('input[name=type][value="' + l.type + '"]').checked = true;
     FIELDS.forEach(function (f) { if (l[f] !== null && l[f] !== undefined) $(f).value = l[f]; });
+    ADDRESS.forEach(function (f) { typed[f] = $(f).value.trim() !== ''; }); // the saved address is the owner's own
     $('description').dispatchEvent(new Event('input'));
     state.photos = l.photos.map(function (p) { return { id: p.id, url: p.url }; });
     applyType(l.type);

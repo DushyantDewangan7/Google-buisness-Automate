@@ -64,6 +64,12 @@
         <p class="pin-status todo" id="pin-status" aria-live="polite">Tap the map where the place is, then drag the pin onto the door.</p>
         <p class="error-text" data-error="location" hidden></p>
 
+        <div class="switch-row">
+          <input type="checkbox" class="switch" role="switch" id="auto-address" checked>
+          <label for="auto-address"><strong>Fill the address from the map</strong><span class="hint" id="auto-address-hint">Moving the pin fills the address. Anything you type stays as you typed it.</span></label>
+        </div>
+        <p class="hint address-status" id="address-status" aria-live="polite" hidden></p>
+
         <div class="field" data-field="address_line">
           <label for="address_line">Door number and street</label>
           <input id="address_line" name="address_line" maxlength="200" autocomplete="address-line1" placeholder="12-3-45, Test Road">
@@ -86,7 +92,6 @@
             <p class="error-text" data-error="pincode" hidden></p>
           </div>
         </div>
-        <button class="link" type="button" id="fill-address">Fill the address from the pin</button>
       </section>
 
       <section class="step" aria-labelledby="s4">
@@ -149,6 +154,7 @@
   </main>
   <script src="/vendor/leaflet/leaflet.js"></script>
   <script src="/js/exif-gps.js"></script>
+  <script src="/js/address-fill.js"></script>
   <script src="/js/common.js"></script>
   <script src="/js/post.js"></script>
 </body>
