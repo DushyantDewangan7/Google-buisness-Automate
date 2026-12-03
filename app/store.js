@@ -61,6 +61,60 @@ CREATE TABLE IF NOT EXISTS listing_photos (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS listing_photos_listing_idx ON listing_photos (listing_id, position);
+
+-- Google Business Profile: a user's connected Google accounts (tokens sealed with TOKEN_ENCRYPTION_KEY).
+CREATE TABLE IF NOT EXISTS business_connections (
+  id                BIGSERIAL PRIMARY KEY,
+  user_id           BIGINT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  google_email      TEXT NOT NULL,
+  refresh_token     TEXT NOT NULL,
+  access_token      TEXT,
+  access_expires_at TIMESTAMPTZ,
+  status            TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'reconnect')),
+  last_error        TEXT,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, google_email)
+);
+
+-- Auto-reply settings for one business (location is the full accounts/…/locations/… name).
+CREATE TABLE IF NOT EXISTS reply_rules (
+  connection_id BIGINT NOT NULL REFERENCES business_connections(id) ON DELETE CASCADE,
+  location      TEXT NOT NULL,
+  business      TEXT,
+  mode          TEXT NOT NULL CHECK (mode IN ('per_star', 'same')),
+  templates     JSONB NOT NULL,
+  enabled       BOOLEAN NOT NULL DEFAULT false,
+  review_first  BOOLEAN NOT NULL DEFAULT true,
+  reply_older   BOOLEAN NOT NULL DEFAULT false,
+  enabled_at    TIMESTAMPTZ,
+  last_run_at   TIMESTAMPTZ,
+  last_error    TEXT,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (connection_id, location)
+);
+
+-- Every review this app handled, once: posted, waiting for the owner (queued), skipped, or failed.
+CREATE TABLE IF NOT EXISTS review_replies (
+  id            BIGSERIAL PRIMARY KEY,
+  connection_id BIGINT NOT NULL REFERENCES business_connections(id) ON DELETE CASCADE,
+  location      TEXT NOT NULL,
+  review_id     TEXT NOT NULL,
+  reviewer      TEXT,
+  stars         INTEGER,
+  review_text   TEXT,
+  review_time   TIMESTAMPTZ,
+  reply         TEXT,
+  status        TEXT NOT NULL CHECK (status IN ('queued', 'posted', 'skipped', 'failed')),
+  reason        TEXT,
+  error         TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (location, review_id)
+);
+CREATE INDEX IF NOT EXISTS review_replies_queue_idx ON review_replies (connection_id, location, status);
+
+ALTER TABLE listings ADD COLUMN IF NOT EXISTS google_location TEXT;
 `;
 
 const FIELDS = [
@@ -267,8 +321,194 @@ async function photoById(db, photoId) {
   return rows.length ? { ...rows[0], owner_id: Number(rows[0].owner_id) } : null;
 }
 
+// ---------- Google Business connections ----------
+
+const CONNECTION_COLS = 'id, user_id, google_email, refresh_token, access_token, access_expires_at, status, last_error, created_at, updated_at';
+const toConnection = (r) => (r ? { ...r, id: Number(r.id), user_id: Number(r.user_id) } : null);
+
+/** Save (or refresh) a user's connection to a Google account; tokens arrive already sealed. */
+async function saveConnection(db, userId, { email, refreshToken, accessToken, expiresAt }) {
+  const { rows } = await db.query(
+    `INSERT INTO business_connections (user_id, google_email, refresh_token, access_token, access_expires_at)
+     VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (user_id, google_email) DO UPDATE
+       SET refresh_token = EXCLUDED.refresh_token, access_token = EXCLUDED.access_token,
+           access_expires_at = EXCLUDED.access_expires_at, status = 'ok', last_error = NULL, updated_at = now()
+     RETURNING ${CONNECTION_COLS}`,
+    [userId, email, refreshToken, accessToken, expiresAt]
+  );
+  return toConnection(rows[0]);
+}
+
+async function listConnections(db, userId) {
+  const { rows } = await db.query(`SELECT ${CONNECTION_COLS} FROM business_connections WHERE user_id = $1 ORDER BY id`, [userId]);
+  return rows.map(toConnection);
+}
+
+/** One connection; with userId it must belong to that user. */
+async function getConnection(db, id, userId = null) {
+  const { rows } = await db.query(
+    `SELECT ${CONNECTION_COLS} FROM business_connections WHERE id = $1 AND ($2::bigint IS NULL OR user_id = $2)`,
+    [id, userId]
+  );
+  return toConnection(rows[0]);
+}
+
+async function saveAccessToken(db, id, { accessToken, expiresAt, refreshToken = null }) {
+  await db.query(
+    `UPDATE business_connections SET access_token = $2, access_expires_at = $3,
+            refresh_token = COALESCE($4, refresh_token), status = 'ok', last_error = NULL, updated_at = now()
+      WHERE id = $1`,
+    [id, accessToken, expiresAt, refreshToken]
+  );
+}
+
+async function markConnection(db, id, status, error) {
+  await db.query('UPDATE business_connections SET status = $2, last_error = $3, updated_at = now() WHERE id = $1', [id, status, error || null]);
+}
+
+async function deleteConnection(db, id, userId) {
+  const { rowCount } = await db.query('DELETE FROM business_connections WHERE id = $1 AND user_id = $2', [id, userId]);
+  return rowCount > 0;
+}
+
+// ---------- reply rules ----------
+
+const RULE_COLS = 'connection_id, location, business, mode, templates, enabled, review_first, reply_older, enabled_at, last_run_at, last_error, updated_at';
+const toRules = (r) => (r ? { ...r, connection_id: Number(r.connection_id) } : null);
+
+async function getRules(db, connectionId, location) {
+  const { rows } = await db.query(`SELECT ${RULE_COLS} FROM reply_rules WHERE connection_id = $1 AND location = $2`, [connectionId, location]);
+  return toRules(rows[0]);
+}
+
+/** Save rules; enabled_at moves to now() whenever auto-reply goes from off to on, so old reviews are left alone. */
+async function saveRules(db, connectionId, location, business, v) {
+  const { rows } = await db.query(
+    `INSERT INTO reply_rules (connection_id, location, business, mode, templates, enabled, review_first, reply_older, enabled_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $6 THEN now() END)
+     ON CONFLICT (connection_id, location) DO UPDATE
+       SET business = EXCLUDED.business, mode = EXCLUDED.mode, templates = EXCLUDED.templates,
+           review_first = EXCLUDED.review_first, reply_older = EXCLUDED.reply_older,
+           enabled_at = CASE WHEN EXCLUDED.enabled AND NOT reply_rules.enabled THEN now()
+                             WHEN EXCLUDED.enabled THEN reply_rules.enabled_at END,
+           enabled = EXCLUDED.enabled, updated_at = now()
+     RETURNING ${RULE_COLS}`,
+    [connectionId, location, business || null, v.mode, JSON.stringify(v.templates), v.enabled, v.review_first, v.reply_older]
+  );
+  return toRules(rows[0]);
+}
+
+/** Every switched-on rule whose connection still works (for the background job). */
+async function enabledRules(db) {
+  const { rows } = await db.query(
+    `SELECT ${RULE_COLS.split(', ').map((c) => `r.${c}`).join(', ')}
+       FROM reply_rules r JOIN business_connections c ON c.id = r.connection_id
+      WHERE r.enabled AND c.status = 'ok' ORDER BY r.connection_id, r.location`
+  );
+  return rows.map(toRules);
+}
+
+async function markRulesRun(db, connectionId, location, error) {
+  await db.query('UPDATE reply_rules SET last_run_at = now(), last_error = $3 WHERE connection_id = $1 AND location = $2', [connectionId, location, error || null]);
+}
+
+// ---------- handled reviews ----------
+
+const toItem = (r) => (r ? { ...r, id: Number(r.id), connection_id: Number(r.connection_id) } : null);
+
+async function handledReviewIds(db, location) {
+  const { rows } = await db.query('SELECT review_id FROM review_replies WHERE location = $1', [location]);
+  return new Set(rows.map((r) => r.review_id));
+}
+
+/** Record a review once. Returns the new row, or null when it was already recorded. */
+async function recordReview(db, item) {
+  const { rows } = await db.query(
+    `INSERT INTO review_replies (connection_id, location, review_id, reviewer, stars, review_text, review_time, reply, status, reason, error)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+     ON CONFLICT (location, review_id) DO NOTHING RETURNING *`,
+    [item.connection_id, item.location, item.review_id, item.reviewer, item.stars, item.review_text, item.review_time,
+      item.reply, item.status, item.reason || null, item.error || null]
+  );
+  return toItem(rows[0]);
+}
+
+async function updateReviewItem(db, id, { status, reply, error = null }) {
+  const { rows } = await db.query(
+    `UPDATE review_replies SET status = $2, reply = COALESCE($3, reply), error = $4, updated_at = now() WHERE id = $1 RETURNING *`,
+    [id, status, reply ?? null, error]
+  );
+  return toItem(rows[0]);
+}
+
+/** A handled review, only if its connection belongs to userId. */
+async function getReviewItem(db, id, userId) {
+  const { rows } = await db.query(
+    `SELECT i.* FROM review_replies i JOIN business_connections c ON c.id = i.connection_id WHERE i.id = $1 AND c.user_id = $2`,
+    [id, userId]
+  );
+  return toItem(rows[0]);
+}
+
+async function reviewItems(db, connectionId, location) {
+  const { rows } = await db.query(
+    `SELECT * FROM review_replies WHERE connection_id = $1 AND location = $2
+      ORDER BY CASE status WHEN 'queued' THEN 0 WHEN 'failed' THEN 1 ELSE 2 END, review_time DESC NULLS LAST, id DESC LIMIT 200`,
+    [connectionId, location]
+  );
+  return rows.map(toItem);
+}
+
+/** The owner replied by hand: remember it as posted (replacing a queued or failed draft). */
+async function recordManualReply(db, item) {
+  const { rows } = await db.query(
+    `INSERT INTO review_replies (connection_id, location, review_id, reviewer, stars, review_text, review_time, reply, status, reason)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'posted', 'Written by hand.')
+     ON CONFLICT (location, review_id) DO UPDATE
+       SET reply = EXCLUDED.reply, status = 'posted', reason = EXCLUDED.reason, error = NULL, updated_at = now()
+     RETURNING *`,
+    [item.connection_id, item.location, item.review_id, item.reviewer, item.stars, item.review_text, item.review_time, item.reply]
+  );
+  return toItem(rows[0]);
+}
+
+/** The reply was deleted on Google: the review counts as unanswered again. */
+async function forgetReview(db, connectionId, location, reviewId) {
+  await db.query('DELETE FROM review_replies WHERE connection_id = $1 AND location = $2 AND review_id = $3', [connectionId, location, reviewId]);
+}
+
+/**
+ * Take a waiting (queued or failed) review for sending: marks it posted in one step, so two clicks cannot both send.
+ * Returns the row, 'gone' when it is not this user's, or 'done' when it was already handled.
+ */
+async function claimReviewItem(db, id, userId, to = 'posted') {
+  const { rows } = await db.query(
+    `UPDATE review_replies i SET status = $3, error = NULL, updated_at = now()
+       FROM business_connections c
+      WHERE i.id = $1 AND c.id = i.connection_id AND c.user_id = $2 AND i.status IN ('queued', 'failed')
+      RETURNING i.*`,
+    [id, userId, to]
+  );
+  if (rows.length) return toItem(rows[0]);
+  return (await getReviewItem(db, id, userId)) ? 'done' : 'gone';
+}
+
+/** Link an approved LaneMap listing to the Google business made from it (only once). */
+async function setGoogleLocation(db, listingId, ownerId, location) {
+  const { rowCount } = await db.query(
+    'UPDATE listings SET google_location = $3 WHERE id = $1 AND owner_id = $2 AND google_location IS NULL',
+    [listingId, ownerId, location]
+  );
+  return rowCount > 0;
+}
+
 module.exports = {
   SCHEMA, migrate, upsertUser, createSession, userForSession, deleteSession,
   getListing, listPublic, listMine, listForAdmin, createListing, updateListing, deleteListing,
   review, photoById,
+  saveConnection, listConnections, getConnection, saveAccessToken, markConnection, deleteConnection,
+  getRules, saveRules, enabledRules, markRulesRun,
+  handledReviewIds, recordReview, updateReviewItem, getReviewItem, reviewItems,
+  recordManualReply, forgetReview, claimReviewItem, setGoogleLocation,
 };
