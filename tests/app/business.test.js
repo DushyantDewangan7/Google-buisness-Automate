@@ -35,7 +35,23 @@ test('searches Google categories by name for India', async (t) => {
   assert.deepEqual(cats, [{ name: 'categories/gcid:hardware_store', displayName: 'Hardware store' }]);
   const call = g.requests.find((r) => r.path === '/info/v1/categories');
   assert.equal(call.query.regionCode, 'IN');
-  assert.equal(call.query.filter, 'displayname="hardware"');
+  // Google accepts only `displayName` (capital N); several words must be in quotes
+  assert.equal(call.query.filter, 'displayName="hardware"');
+  assert.deepEqual(await api.searchCategories(TOKEN, 'hardware store'), [{ name: 'categories/gcid:hardware_store', displayName: 'Hardware store' }]);
+  assert.equal(g.requests.filter((r) => r.path === '/info/v1/categories')[1].query.filter, 'displayName="hardware store"');
+});
+
+test('a common word puts the exact category first, even when Google lists it pages deep', async (t) => {
+  // Google lists matches alphabetically, 100 a page: "Restaurant" comes after every "… restaurant" (#296 of 399 for India)
+  const g = await startFakeBusiness();
+  t.after(g.close);
+  const api = createBusinessApi({ endpoints: g.endpoints });
+  const cats = await api.searchCategories(TOKEN, 'Restaurant');
+  assert.deepEqual(cats.slice(0, 3).map((c) => c.displayName), ['Restaurant', 'Restaurant supply store', 'Cuisine 000 restaurant']);
+  assert.equal(cats.length, 20);
+  const calls = g.requests.filter((r) => r.path === '/info/v1/categories');
+  assert.equal(calls.length, 2, 'stops reading pages once the exact name is found');
+  assert.equal(calls[1].query.pageToken, '100');
 });
 
 test('builds a Google location from an approved LaneMap shop and creates it', async (t) => {
