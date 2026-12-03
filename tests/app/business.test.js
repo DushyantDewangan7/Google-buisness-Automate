@@ -41,6 +41,18 @@ test('searches Google categories by name for India', async (t) => {
   assert.equal(g.requests.filter((r) => r.path === '/info/v1/categories')[1].query.filter, 'displayName="hardware store"');
 });
 
+test('a phrase Google does not know is searched word by word, so a LaneMap category still finds Google ones', async (t) => {
+  // LaneMap categories are free text ("Hardware, paints and pipes", "Funtion hall"); Google matches the whole phrase
+  const g = await startFakeBusiness();
+  t.after(g.close);
+  const api = createBusinessApi({ endpoints: g.endpoints });
+  assert.deepEqual((await api.searchCategories(TOKEN, 'Hardware, paints and pipes')).map((c) => c.displayName), ['Hardware store', 'Paint store']);
+  assert.deepEqual((await api.searchCategories(TOKEN, 'Funtion hall')).map((c) => c.displayName), ['Banquet hall']);
+  const filters = g.requests.filter((r) => r.path === '/info/v1/categories').map((r) => r.query.filter);
+  assert.ok(!filters.includes('displayName="and"'), 'little words like "and" are not searched');
+  assert.ok(filters.includes('displayName="paint"'), 'a plural is searched as its singular: Google has "Paint store", not "Paints"');
+});
+
 test('a common word puts the exact category first, even when Google lists it pages deep', async (t) => {
   // Google lists matches alphabetically, 100 a page: "Restaurant" comes after every "… restaurant" (#296 of 399 for India)
   const g = await startFakeBusiness();
