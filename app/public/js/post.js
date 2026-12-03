@@ -87,12 +87,13 @@
     } catch (e) {
       throw new Error('Could not read “' + file.name + '”. Choose a JPG or PNG photo. (On iPhone: Settings › Camera › Formats › Most Compatible.)');
     }
-    var scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    // 1280 px at quality 0.8 is about 150–400 KB a photo, so 5 photos stay well under Vercel's 4.5 MB request limit
+    var scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
     var canvas = document.createElement('canvas');
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
     canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    var blob = await new Promise(function (resolve) { canvas.toBlob(resolve, 'image/jpeg', 0.85); });
+    var blob = await new Promise(function (resolve) { canvas.toBlob(resolve, 'image/jpeg', 0.8); });
     if (!blob) throw new Error('Could not prepare “' + file.name + '”. Try another photo.');
     return { blob: blob, url: URL.createObjectURL(blob), gps: gps };
   }

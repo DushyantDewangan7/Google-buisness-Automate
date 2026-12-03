@@ -3,3 +3,7 @@ node_modules/
 .pgdata*/
 npm-debug.log*
 uploads/
+
+# Vercel: the build makes this empty output folder (every path goes to the function)
+/vercel-static/
+.vercel

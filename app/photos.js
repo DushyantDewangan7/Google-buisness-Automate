@@ -1,12 +1,10 @@
 'use strict';
 /*
  * Uploaded photos: accept JPEG and PNG only (checked by their bytes), strip camera metadata
- * (EXIF with GPS, XMP, comments, PNG text chunks), and save under a random name.
+ * (EXIF with GPS, XMP, comments, PNG text chunks), and name them at random for the database.
  * The browser already re-encodes photos, which drops metadata; this is the server's own guarantee.
  */
 const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
 
 class PhotoError extends Error {}
 
@@ -72,12 +70,9 @@ function cleanPhoto(buf) {
   throw new PhotoError(NOT_AN_IMAGE);
 }
 
-/** Write a cleaned photo under an unguessable name; returns the file name. */
-function savePhoto(dir, cleaned) {
-  fs.mkdirSync(dir, { recursive: true });
-  const file = `${crypto.randomBytes(16).toString('hex')}.${cleaned.ext}`;
-  fs.writeFileSync(path.join(dir, file), cleaned.data, { flag: 'wx' });
-  return file;
+/** A cleaned photo ready for the database: an unguessable unique name (its extension gives the type) and the bytes. */
+function newPhoto(cleaned) {
+  return { file: `${crypto.randomBytes(16).toString('hex')}.${cleaned.ext}`, data: cleaned.data };
 }
 
-module.exports = { PhotoError, detectType, cleanPhoto, savePhoto };
+module.exports = { PhotoError, detectType, cleanPhoto, newPhoto };

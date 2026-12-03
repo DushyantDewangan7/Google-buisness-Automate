@@ -4,6 +4,7 @@
  * and the Google Business page (connect, verify, reviews with star-based auto-reply, offers and updates).
  * Run with `npm run app` (starts a local Postgres when DATABASE_URL is not set) or `node app/server.js`.
  */
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -17,7 +18,7 @@ const { validateListing, TYPES } = require('./listings.js');
 const { GOOGLE, SignInError, createGoogleSignIn } = require('./auth.js');
 const { GOOGLE_APIS } = require('./business.js');
 const { createBusiness, mountBusiness } = require('./business-routes.js');
-const { startAutoReplies } = require('./autoreply.js');
+const { startAutoReplies, runAll } = require('./autoreply.js');
 
 const MAX_PHOTOS = 5;
 const MAX_PHOTO_MB = 8;
@@ -54,6 +55,7 @@ function buildConfig(c) {
     tokenKey: c.tokenKey || null,
     autoReplyMinutes: c.autoReplyMinutes === undefined || c.autoReplyMinutes === null ? DEFAULT_AUTO_REPLY_MINUTES : Number(c.autoReplyMinutes),
     uploadsDir: c.uploadsDir,
+    cronSecret: c.cronSecret || null,
   };
 }
 
@@ -292,14 +294,8 @@ function createApp({ db, config: rawConfig }) {
   app.post('/api/listings', requireUser, upload, async (req, res) => {
     const { value, cleaned, errors } = readListingForm(req, { photosRequired: true });
     if (Object.keys(errors).length) return res.status(400).json({ errors });
-    const files = cleaned.map((c) => photos.savePhoto(config.uploadsDir, c));
-    try {
-      const listing = await store.createListing(db, req.user.id, value, files);
-      res.status(201).json({ listing: present(listing, viewer(req)) });
-    } catch (e) {
-      await removeFiles(config.uploadsDir, files);
-      throw e;
-    }
+    const listing = await store.createListing(db, req.user.id, value, cleaned.map(photos.newPhoto));
+    res.status(201).json({ listing: present(listing, viewer(req)) });
   });
 
   app.put('/api/listings/:id', requireUser, upload, async (req, res) => {
@@ -308,20 +304,15 @@ function createApp({ db, config: rawConfig }) {
     const { value, cleaned, errors } = readListingForm(req, { photosRequired: false });
     if (Object.keys(errors).length) return res.status(400).json({ errors });
     const keep = String(req.body.keep_photos || '').split(',').map((s) => idParam(s.trim())).filter(Boolean);
-    const files = cleaned.map((c) => photos.savePhoto(config.uploadsDir, c));
     let result;
     try {
-      result = await store.updateListing(db, id, req.user.id, value, keep, files, MAX_PHOTOS);
+      result = await store.updateListing(db, id, req.user.id, value, keep, cleaned.map(photos.newPhoto), MAX_PHOTOS);
     } catch (e) {
-      await removeFiles(config.uploadsDir, files);
       if (e.code === 'PHOTO_COUNT') return res.status(400).json({ errors: { photos: `A listing needs 1 to ${MAX_PHOTOS} photos.` } });
       throw e;
     }
-    if (!result) {
-      await removeFiles(config.uploadsDir, files);
-      return res.status(404).json({ error: 'This listing does not exist.' });
-    }
-    await removeFiles(config.uploadsDir, result.removedFiles);
+    if (!result) return res.status(404).json({ error: 'This listing does not exist.' });
+    await removeFiles(config.uploadsDir, result.removedFiles); // copies an older version left in the uploads folder
     res.json({ listing: present(result.listing, viewer(req)) });
   });
 
@@ -367,9 +358,11 @@ function createApp({ db, config: rawConfig }) {
     const p = id && (await store.photoById(db, id));
     const allowed = p && (p.status === 'approved' || req.isAdmin || (req.user && req.user.id === p.owner_id));
     if (!allowed) return res.status(404).type('text').send('Photo not found.');
-    res.sendFile(p.file, {
-      root: config.uploadsDir,
-      headers: { 'Cache-Control': p.status === 'approved' ? 'public, max-age=3600' : 'private, no-store' },
+    const cache = p.status === 'approved' ? 'public, max-age=3600' : 'private, no-store';
+    if (p.data) return res.type(path.extname(p.file)).set('Cache-Control', cache).send(p.data);
+    // saved as a file by an older version (until `npm run app:import-photos` moves it into the database)
+    res.sendFile(p.file, { root: config.uploadsDir, headers: { 'Cache-Control': cache } }, (err) => {
+      if (err && !res.headersSent) res.status(404).type('text').send('Photo not found.');
     });
   });
 
@@ -381,6 +374,16 @@ function createApp({ db, config: rawConfig }) {
     messagePage: (title, message, back) => messagePage(config.appName, title, message, back),
   });
   app.locals.business = business;
+
+  // Auto-reply on Vercel: Vercel Cron calls this with "Authorization: Bearer <CRON_SECRET>" (see vercel.json).
+  // `npm run app` checks on a timer instead (startServer).
+  app.get('/api/cron/auto-reply', async (req, res) => {
+    const want = config.cronSecret ? Buffer.from(`Bearer ${config.cronSecret}`) : null;
+    const got = Buffer.from(String(req.get('authorization') || ''));
+    if (!want || got.length !== want.length || !crypto.timingSafeEqual(got, want)) return res.status(401).json({ error: 'Not allowed.' });
+    if (!business.ready) return res.json({ ran: false, reason: business.reason });
+    res.json({ ran: true, ...(await runAll(db, business.deps)) });
+  });
 
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
@@ -464,11 +467,33 @@ function loadEnv(file) {
   for (const [k, v] of Object.entries(values)) if (process.env[k] === undefined) process.env[k] = v;
 }
 
+/** The settings the app cannot start without. */
+const REQUIRED_ENV = ['GBP_OAUTH_CLIENT_ID', 'GBP_OAUTH_CLIENT_SECRET', 'GBP_OAUTH_REDIRECT_URI', 'DATABASE_URL'];
+
+/** The app's config from environment variables (.env locally, Project Settings on Vercel), and which required ones are missing. */
+function configFromEnv(env, root = path.join(__dirname, '..')) {
+  return {
+    missing: REQUIRED_ENV.filter((k) => !env[k]),
+    config: {
+      clientId: env.GBP_OAUTH_CLIENT_ID,
+      clientSecret: env.GBP_OAUTH_CLIENT_SECRET,
+      redirectUri: env.GBP_OAUTH_REDIRECT_URI,
+      adminEmail: env.ADMIN_EMAIL,
+      appName: env.APP_NAME,
+      tileUrl: env.MAP_TILE_URL,
+      uploadsDir: env.UPLOADS_DIR || path.join(root, 'uploads'),
+      tokenKey: env.TOKEN_ENCRYPTION_KEY,
+      autoReplyMinutes: env.AUTO_REPLY_MINUTES === undefined ? undefined : Number(env.AUTO_REPLY_MINUTES),
+      cronSecret: env.CRON_SECRET,
+    },
+  };
+}
+
 async function main() {
   const root = path.join(__dirname, '..');
   loadEnv(process.env.ENV_FILE || path.join(root, '.env'));
   const env = process.env;
-  const missing = ['GBP_OAUTH_CLIENT_ID', 'GBP_OAUTH_CLIENT_SECRET', 'GBP_OAUTH_REDIRECT_URI', 'DATABASE_URL'].filter((k) => !env[k]);
+  const { config, missing } = configFromEnv(env, root);
   if (missing.length) {
     console.error(`Missing ${missing.join(', ')} in .env (or run \`npm run app\`, which starts a local database).`);
     process.exitCode = 1;
@@ -476,17 +501,6 @@ async function main() {
   }
   const redirect = new URL(env.GBP_OAUTH_REDIRECT_URI);
   const port = Number(redirect.port || (redirect.protocol === 'https:' ? 443 : 80));
-  const config = {
-    clientId: env.GBP_OAUTH_CLIENT_ID,
-    clientSecret: env.GBP_OAUTH_CLIENT_SECRET,
-    redirectUri: env.GBP_OAUTH_REDIRECT_URI,
-    adminEmail: env.ADMIN_EMAIL,
-    appName: env.APP_NAME,
-    tileUrl: env.MAP_TILE_URL,
-    uploadsDir: env.UPLOADS_DIR || path.join(root, 'uploads'),
-    tokenKey: env.TOKEN_ENCRYPTION_KEY,
-    autoReplyMinutes: env.AUTO_REPLY_MINUTES === undefined ? undefined : Number(env.AUTO_REPLY_MINUTES),
-  };
   try {
     const { url } = await startServer({ databaseUrl: env.DATABASE_URL, config, port, host: env.HOST });
     console.log(`${config.appName || 'LaneMap'} is running at ${url}/`);
@@ -501,4 +515,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { createApp, startServer, buildConfig, present, main };
+module.exports = { createApp, startServer, buildConfig, configFromEnv, REQUIRED_ENV, present, main };
