@@ -259,6 +259,7 @@ p { margin: 0; }
 .pin-status { min-height: 1.5em; margin-bottom: 14px; font-weight: 600; }
 .pin-status.ok { color: var(--live); }
 .pin-status.todo { color: var(--ink-soft); }
+.address-status { margin: -8px 0 14px; }
 .gap-below { margin-bottom: 12px; }
 .gap-top { margin-top: 12px; }
 .counter { justify-self: end; color: var(--ink-soft); font-size: var(--t-s); }

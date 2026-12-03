@@ -54,7 +54,9 @@ It reads these keys from `.env`. Real environment variables win, and `ENV_FILE` 
 - While the OAuth consent screen is in *Testing*, only the test users listed on it can sign in.
 - Map tiles come from `tile.openstreetmap.org` (no key). Its usage policy suits light use. For real traffic, set
   `MAP_TILE_URL` to a tile provider you pay for or host yourself.
-- Address search and "Fill the address from the pin" call OpenStreetMap's Nominatim from the browser, one request per click.
+- Address search calls OpenStreetMap's Nominatim from the browser, one request per click. With "Fill the address from
+  the map" on (the default), each pin move also asks Nominatim for that spot's address, once the pin has rested for
+  0.7 seconds. It fills the street, town and PIN code, except fields the person typed in, which keep their text.
 - Photos must be JPG or PNG, up to 8 MB each. The browser shrinks them to 1600 px. The server strips location and
   other metadata before saving. Photos of a place that is not approved are visible only to its owner and the admin.
 
