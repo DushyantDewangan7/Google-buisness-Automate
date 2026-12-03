@@ -69,6 +69,7 @@
     var nav = el('nav', { 'aria-label': 'Main' });
     if (user) {
       nav.append(el('a', { class: 'navlink', href: '/mine', 'aria-current': current === 'mine' ? 'page' : null, text: 'My places' }));
+      nav.append(el('a', { class: 'navlink', href: '/business', 'aria-current': current === 'business' ? 'page' : null, text: 'Google Business' }));
       if (user.isAdmin) nav.append(el('a', { class: 'navlink', href: '/admin', 'aria-current': current === 'admin' ? 'page' : null, text: 'Review' }));
     }
     if (current !== 'post') nav.append(el('a', { class: 'button post-link', href: '/post', text: 'Post a place' }));
@@ -81,6 +82,7 @@
       var menu = el('div', { class: 'menu', id: 'account-menu', hidden: true },
         el('div', { class: 'who' }, el('strong', { text: user.name || 'Signed in' }), el('small', { text: user.email })),
         el('a', { href: '/mine', text: 'My places' }),
+        el('a', { href: '/business', text: 'Google Business' }),
         user.isAdmin ? el('a', { href: '/admin', text: 'Review listings' }) : null,
         el('button', { type: 'button', text: 'Sign out', onclick: App.signOut }));
       var toggle = el('button', {

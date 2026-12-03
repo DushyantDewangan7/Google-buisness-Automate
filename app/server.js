@@ -1,6 +1,7 @@
 'use strict';
 /*
- * The listings app server: pages, Google sign-in, the listings API, the admin review API and photos.
+ * The listings app server: pages, Google sign-in, the listings API, the admin review API, photos,
+ * and the Google Business page (connect, verify, reviews with star-based auto-reply, offers and updates).
  * Run with `npm run app` (starts a local Postgres when DATABASE_URL is not set) or `node app/server.js`.
  */
 const fs = require('node:fs');
@@ -14,13 +15,17 @@ const store = require('./store.js');
 const photos = require('./photos.js');
 const { validateListing, TYPES } = require('./listings.js');
 const { GOOGLE, SignInError, createGoogleSignIn } = require('./auth.js');
+const { GOOGLE_APIS } = require('./business.js');
+const { createBusiness, mountBusiness } = require('./business-routes.js');
+const { startAutoReplies } = require('./autoreply.js');
 
 const MAX_PHOTOS = 5;
 const MAX_PHOTO_MB = 8;
 const DEFAULT_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const REVIEW_STATUSES = ['pending', 'approved', 'rejected'];
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const PAGES = { '/': 'index.html', '/post': 'post.html', '/mine': 'mine.html', '/admin': 'admin.html' };
+const PAGES = { '/': 'index.html', '/post': 'post.html', '/mine': 'mine.html', '/admin': 'admin.html', '/business': 'business.html' };
+const DEFAULT_AUTO_REPLY_MINUTES = 15;
 const VENDOR = {
   '/vendor/leaflet': path.dirname(require.resolve('leaflet/dist/leaflet.js')),
   '/vendor/fonts': path.join(path.dirname(require.resolve('@fontsource/hind-guntur/package.json')), 'files'),
@@ -44,6 +49,10 @@ function buildConfig(c) {
     tileUrl,
     tileSource: tileUrl.includes('{s}') ? `${tileProbe.protocol}//*.${tileProbe.host.split('.').slice(1).join('.')}` : tileProbe.origin,
     endpoints: { ...GOOGLE, ...(c.endpoints || {}) },
+    // Google Business Profile: the connect flow's OAuth endpoints and the Business Profile APIs.
+    business: { ...GOOGLE, ...GOOGLE_APIS, ...(c.endpoints || {}), ...(c.businessEndpoints || {}) },
+    tokenKey: c.tokenKey || null,
+    autoReplyMinutes: c.autoReplyMinutes === undefined || c.autoReplyMinutes === null ? DEFAULT_AUTO_REPLY_MINUTES : Number(c.autoReplyMinutes),
     uploadsDir: c.uploadsDir,
   };
 }
@@ -67,11 +76,11 @@ function cookie(name, value, { maxAge, secure }) {
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-function messagePage(appName, title, message) {
+function messagePage(appName, title, message, back = { href: '/', label: 'Back to the map' }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)} · ${escapeHtml(appName)}</title><link rel="stylesheet" href="/css/app.css"></head>
 <body class="page-message"><main class="message"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>
-<p><a class="button" href="/">Back to the map</a></p></main></body></html>`;
+<p><a class="button" href="${escapeHtml(back.href)}">${escapeHtml(back.label)}</a></p></main></body></html>`;
 }
 
 const idParam = (v) => (/^\d{1,15}$/.test(String(v)) ? Number(v) : null);
@@ -92,7 +101,7 @@ function present(l, viewer) {
     created_at: l.created_at, updated_at: l.updated_at,
   };
   if (isOwner || viewer.isAdmin) {
-    Object.assign(out, { status: l.status, reject_reason: l.reject_reason, reviewed_at: l.reviewed_at, mine: isOwner });
+    Object.assign(out, { status: l.status, reject_reason: l.reject_reason, reviewed_at: l.reviewed_at, mine: isOwner, google_location: l.google_location || null });
   }
   if (viewer.isAdmin) out.owner = { name: l.owner_name, email: l.owner_email };
   return out;
@@ -103,8 +112,10 @@ function present(l, viewer) {
 function createApp({ db, config: rawConfig }) {
   const config = buildConfig(rawConfig);
   const signIn = createGoogleSignIn({
-    clientId: config.clientId, clientSecret: config.clientSecret, redirectUri: config.redirectUri, endpoints: config.endpoints,
+    clientId: config.clientId, clientSecret: config.clientSecret, redirectUri: config.redirectUri,
+    endpoints: config.endpoints, connectEndpoints: config.business,
   });
+  const business = createBusiness({ db, config });
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', false);
@@ -212,23 +223,34 @@ function createApp({ db, config: rawConfig }) {
     res.redirect(302, url);
   });
 
+  // One return address for both flows: plain sign-in, and "Connect Google Business" (told apart by the state).
   app.get(config.callbackPath, async (req, res, next) => {
     res.append('Set-Cookie', cookie('oauth_state', '', { maxAge: 0, secure: config.secure }));
+    const state = String(req.query.state || '');
+    const connecting = signIn.purposeOf(state) === 'connect';
     if (req.query.error) {
-      signIn.cancel(String(req.query.state || ''));
-      return res.redirect(302, '/?signin=cancelled');
+      signIn.cancel(state);
+      return res.redirect(302, connecting ? '/business?connect=cancelled' : '/?signin=cancelled');
     }
     try {
-      const { user, next: to } = await signIn.finish({
-        state: String(req.query.state || ''), code: String(req.query.code || ''), cookieState: req.cookies.oauth_state,
+      const result = await signIn.finish({
+        state, code: String(req.query.code || ''), cookieState: req.cookies.oauth_state, currentUserId: req.user ? req.user.id : null,
       });
+      if (result.purpose === 'connect') {
+        await business.saveConnection(req.user.id, result);
+        return res.redirect(302, result.next);
+      }
+      const { user, next: to } = result;
       const saved = await store.upsertUser(db, user);
       const token = await store.createSession(db, saved.id);
       res.append('Set-Cookie', cookie('sid', token, { maxAge: 30 * 24 * 3600, secure: config.secure }));
       res.redirect(302, to);
     } catch (e) {
       if (!(e instanceof SignInError)) return next(e);
-      res.status(e.status).type('html').send(messagePage(config.appName, 'Sign-in did not work', e.message));
+      const page = connecting
+        ? messagePage(config.appName, 'Connecting Google Business did not work', e.message, { href: '/business', label: 'Back to Google Business' })
+        : messagePage(config.appName, 'Sign-in did not work', e.message);
+      res.status(e.status).type('html').send(page);
     }
   });
 
@@ -351,6 +373,15 @@ function createApp({ db, config: rawConfig }) {
     });
   });
 
+  // ---------- Google Business ----------
+
+  mountBusiness(app, {
+    db, config, business, signIn, requireUser,
+    setStateCookie: (res, state) => res.append('Set-Cookie', cookie('oauth_state', state, { maxAge: 600, secure: config.secure })),
+    messagePage: (title, message, back) => messagePage(config.appName, title, message, back),
+  });
+  app.locals.business = business;
+
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
   // eslint-disable-next-line no-unused-vars
@@ -384,6 +415,7 @@ async function startServer({ databaseUrl, config, port, host }) {
   await store.migrate(db);
   fs.mkdirSync(config.uploadsDir, { recursive: true });
   const app = createApp({ db, config });
+  const built = buildConfig(config);
   const hosts = host ? [host] : ['127.0.0.1', '::1'];
   const busy = new Error(`port ${port} is busy — stop the other app using it (the sign-in return address needs this port)`);
   // Windows lets us bind 127.0.0.1:port even when another app listens on 0.0.0.0:port, and we would then take its
@@ -411,9 +443,15 @@ async function startServer({ databaseUrl, config, port, host }) {
       throw e;
     }
   }
+  // Auto-reply: check every switched-on business for new reviews every few minutes (0 = never).
+  const { business } = app.locals;
+  const stopAutoReplies = business.ready && built.autoReplyMinutes > 0
+    ? startAutoReplies(db, business.deps, { everyMs: built.autoReplyMinutes * 60_000 })
+    : null;
   return {
-    url: buildConfig(config).origin,
+    url: built.origin,
     close: async () => {
+      if (stopAutoReplies) stopAutoReplies();
       await Promise.all(servers.map((s) => new Promise((r) => { s.closeAllConnections?.(); s.close(r); })));
       await db.end();
     },
@@ -446,12 +484,15 @@ async function main() {
     appName: env.APP_NAME,
     tileUrl: env.MAP_TILE_URL,
     uploadsDir: env.UPLOADS_DIR || path.join(root, 'uploads'),
+    tokenKey: env.TOKEN_ENCRYPTION_KEY,
+    autoReplyMinutes: env.AUTO_REPLY_MINUTES === undefined ? undefined : Number(env.AUTO_REPLY_MINUTES),
   };
   try {
     const { url } = await startServer({ databaseUrl: env.DATABASE_URL, config, port, host: env.HOST });
     console.log(`${config.appName || 'LaneMap'} is running at ${url}/`);
     if (!env.ADMIN_EMAIL) console.log('ADMIN_EMAIL is not set in .env, so nobody can approve listings yet. Add ADMIN_EMAIL=<your Google email> and restart.');
     else console.log(`Admin: ${env.ADMIN_EMAIL} (open ${url}/admin after signing in)`);
+    if (!env.TOKEN_ENCRYPTION_KEY) console.log('TOKEN_ENCRYPTION_KEY is not set in .env, so the Google Business page is switched off.');
   } catch (e) {
     console.error(`Could not start: ${e.message}`);
     process.exitCode = 1;

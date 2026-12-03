@@ -35,6 +35,11 @@
     var s = STATUS[l.status];
     var actions = el('div', { class: 'row-actions' });
     if (l.status === 'approved') actions.append(el('a', { class: 'button quiet', href: '/?place=' + l.id, text: 'See it on the map' }));
+    if (l.status === 'approved' && l.type !== 'home') {
+      actions.append(l.google_location
+        ? el('a', { class: 'button quiet', href: '/business', text: 'Manage on Google' })
+        : el('a', { class: 'button', href: '/business?listing=' + l.id, text: 'Put on Google Maps' }));
+    }
     actions.append(el('a', {
       class: l.status === 'rejected' ? 'button' : 'button quiet', href: '/post?id=' + l.id,
       text: l.status === 'rejected' ? 'Fix and send again' : 'Edit',
