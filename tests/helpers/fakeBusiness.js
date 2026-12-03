@@ -89,14 +89,29 @@ function startFakeBusiness({ verificationsOff = false } = {}) {
       return json(200, created);
     }
     if (req.method === 'GET' && p === '/info/v1/categories') {
-      const q = (url.searchParams.get('filter') || '').toLowerCase();
+      // Like Google: the filter must be displayName (capital N) = one word, or several words in quotes
+      const filter = url.searchParams.get('filter') || '';
+      const m = filter.match(/^displayName="([^"]*)"$/) || filter.match(/^displayName=(\S*)$/);
+      if (filter && !m) {
+        return json(400, { error: { code: 400, message: 'Request contains an invalid argument.', status: 'INVALID_ARGUMENT', details: [{ '@type': 'type.googleapis.com/google.rpc.BadRequest', fieldViolations: [{ field: 'filter', description: 'displayName is the only supported filter' }] }] } });
+      }
       const all = [
         { name: 'categories/gcid:hardware_store', displayName: 'Hardware store' },
         { name: 'categories/gcid:paint_store', displayName: 'Paint store' },
         { name: 'categories/gcid:grocery_store', displayName: 'Grocery store' },
+        { name: 'categories/gcid:restaurant', displayName: 'Restaurant' },
+        { name: 'categories/gcid:restaurant_supply_store', displayName: 'Restaurant supply store' },
+        // like Google's many "<cuisine> restaurant" types, which bury plain "Restaurant" pages deep
+        ...Array.from({ length: 150 }, (_, i) => ({ name: `categories/gcid:cuisine_${i}`, displayName: `Cuisine ${String(i).padStart(3, '0')} restaurant` })),
       ];
-      const word = (q.match(/displayname="([^"]*)"/) || [])[1] || '';
-      return json(200, { categories: all.filter((c) => c.displayName.toLowerCase().includes(word)) });
+      // Like Google: alphabetical, paged (pageSize up to 100; the page token is the offset here)
+      const words = (m ? m[1] : '').toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = all.filter((c) => words.every((w) => c.displayName.toLowerCase().includes(w)))
+        .sort((a, b) => a.displayName.localeCompare(b.displayName));
+      const size = Math.min(Number(url.searchParams.get('pageSize')) || 100, 100);
+      const from = Number(url.searchParams.get('pageToken')) || 0;
+      const next = from + size < hits.length ? String(from + size) : undefined;
+      return json(200, { categories: hits.slice(from, from + size), ...(next ? { nextPageToken: next } : {}) });
     }
 
     // Verifications

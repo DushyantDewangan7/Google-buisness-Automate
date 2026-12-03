@@ -136,10 +136,33 @@ function createBusinessApi({ endpoints = {}, fetchImpl = fetch } = {}) {
   async function searchCategories(token, query) {
     const q = String(query || '').replace(/["\\]/g, '').trim().slice(0, 60);
     if (q.length < 2) return [];
-    const u = new URL(`${ep.info}/categories`);
-    u.search = new URLSearchParams({ regionCode: 'IN', languageCode: 'en', view: 'BASIC', pageSize: '20', filter: `displayname="${q}"` }).toString();
-    const body = await call('GET', u, token);
-    return (body.categories || []).map((c) => ({ name: c.name, displayName: c.displayName }));
+    const want = q.toLowerCase();
+    // Google lists matches alphabetically, so a common word buries its own category: "Restaurant" is #296 of 399.
+    // Read up to 5 pages of 100, stopping once the exact name shows up, then put the closest names first.
+    const found = [];
+    let pageToken = '';
+    for (let page = 0; page < 5; page++) {
+      const u = new URL(`${ep.info}/categories`);
+      // Google accepts only `displayName` (capital N); the quotes let several words through ("hardware store")
+      const params = { regionCode: 'IN', languageCode: 'en', view: 'BASIC', pageSize: '100', filter: `displayName="${q}"` };
+      if (pageToken) params.pageToken = pageToken;
+      u.search = new URLSearchParams(params).toString();
+      const body = await call('GET', u, token);
+      found.push(...(body.categories || []));
+      pageToken = body.nextPageToken || '';
+      if (!pageToken || found.some((c) => String(c.displayName).toLowerCase() === want)) break;
+    }
+    const rank = (name) => {
+      const n = String(name).toLowerCase();
+      if (n === want) return 0;
+      if (n.startsWith(want)) return 1;
+      return n.split(/\s+/).some((w) => w.startsWith(want)) ? 2 : 3;
+    };
+    return found
+      .map((c, i) => ({ c, i, r: rank(c.displayName) }))
+      .sort((a, b) => a.r - b.r || a.i - b.i)
+      .slice(0, 20)
+      .map(({ c }) => ({ name: c.name, displayName: c.displayName }));
   }
 
   async function createLocation(token, account, location, { requestId, validateOnly = false } = {}) {
