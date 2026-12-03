@@ -2,27 +2,27 @@
 
 ## The problem, in 5 lines
 
-1. On 10/oct I was at a coaching centre on tadepalli, Vijayawada, 40 km from home.
-   It belongs to Srinivas, my friend Sahil's father.
-2. The centre has been running for 40km and already appears on Google Maps, but nobody at the centre put it
-   there and nobody there controls it:  the name is wrong .
-3. Srinivas has tried 2 times to claim and verify the profile and stopped at verification. Because nobody has claimed it, Google has no owner to tell when a review or a
-   question comes in.
-4. Meanwhile the reviews keep coming, 1 week, most of them around  admission season,
-   and parents keep asking the same questions in the Q&A: fees, batch timings, which exams he prepares students
-   for. He cannot reply as the owner, and other people have already answered some of them example of a wrong
-   answer.
-5. What it costs him, in his words: parents who called to ask the timings, a family that came on a day the centre
-   was shut, a bad review from people still unanswered during admissions.
+1. On 10 October I was at a coaching centre in Tadepalli, Vijayawada, 40 km from home. It belongs to Srinivas, my
+   friend Sahil's father.
+2. The centre already appears on Google Maps, but nobody at the centre put it there and nobody there controls it:
+   the name on the listing is wrong.
+3. Srinivas has tried twice to claim and verify the profile, and both times stopped at verification. Because nobody
+   has claimed it, Google has no owner to tell when a review or a question comes in.
+4. Meanwhile reviews keep coming, about one a week and most of them around admission season, and parents keep
+   asking the same questions in the Q&A: fees, batch timings, which exams he prepares students for. He cannot reply
+   as the owner, and other people have already answered some of those questions wrongly.
+5. What it costs him, in his words: parents calling to ask the timings, a family that came on a day the centre was
+   shut, and bad reviews left unanswered during admissions.
 
 ## My person
 
-Srinivas, owner of the coaching centre on tadepalli. He is the person because the centre is his: he sets the fees and
-the batch timings, and as the owner he is the one who can claim the profile. He is my friend Sahil's father, and I
-have been to the centre 2 times.
+Srinivas, owner of the coaching centre in Tadepalli. He is the person because the centre is his: he sets the fees
+and the batch timings, and as the owner he is the one who can claim the profile. He is my friend Sahil's father,
+and I have been to the centre twice.
 
-He is not the only one. The owner of a hardware shop on vijaywada is in the same position: he is not able to find. A shop can post its opening hours and a coaching centre is told not to (source 1), but both owners are
-locked out of their own listing for the same reason: an unverified profile cannot reply.
+He is not the only one. The owner of a hardware shop in Vijayawada is in the same position: he cannot find his
+own shop on Google Maps. A shop can post its opening hours and a coaching centre is told not to (source 1), but
+both owners are locked out of their own listing for the same reason: an unverified profile cannot reply.
 
 ## Two existing solutions, and why they do not fit Srinivas
 
@@ -55,13 +55,12 @@ locked out of their own listing for the same reason: an unverified profile canno
    - Until the profile is claimed nobody is told about new reviews or questions, so he finds out only when he
      happens to open Maps.
    - Even once he is verified, the dashboard shows him one review at a time, on a phone, between classes. There is
-     no way to answer  of them in one sitting. Verification alone does not solve this half.
-   
+     no way to answer them all in one sitting. Verification alone does not solve this half.
 
 2. **A paid directory listing (for example Justdial).** It puts him inside that directory's own app and website,
    not on Google Maps, where parents already search and where the reviews he is worried about already are. He would
    pay for a listing he does not own, which lasts only while he keeps paying, and it does nothing about the wrong
-   pin, the missing timings or the unanswered reviews on his Google listing.
+   name, the missing timings or the unanswered reviews on his Google listing.
 
 ## Two sources I read
 

@@ -2,7 +2,7 @@ ShopMap Ready — Plan
 
 What: A zero-API tool that reads a hand-collected street audit of one commercial lane and prints a Google Business Profile launch kit for one shopkeeper on that lane.
 
-Who: Srinivas, coaching center, tadepalli, Vijayawada. Walked 10/oct.
+Who: Srinivas, owner of a coaching centre in Tadepalli, Vijayawada. Visited 10 October.
 
 One output: output/launch_kit.html + a terminal summary — how his lane compares, what will get him suspended or rejected before he publishes, a copy-paste profile sheet, and a 30-second video verification shot list.
 
