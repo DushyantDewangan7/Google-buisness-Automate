@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "buildCommand": "node -e \"require('fs').mkdirSync('vercel-static',{recursive:true})\"",
+  "buildCommand": "node -e \"const fs=require('fs');fs.mkdirSync('vercel-static',{recursive:true});fs.writeFileSync('vercel-static/robots.txt','User-agent: *\\nDisallow: /api/\\n')\"",
   "outputDirectory": "vercel-static",
   "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
   "functions": {

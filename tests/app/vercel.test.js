@@ -116,9 +116,18 @@ test('api/index.js is the Vercel entry and exports the request handler', () => {
 test('vercel.json sends every path to the function, bundles its static files, and schedules auto-reply once a day', () => {
   const v = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
   assert.deepEqual(v.rewrites, [{ source: '/(.*)', destination: '/api' }]);
-  // nothing from the repo is served as a plain file: the build makes an empty output folder
-  assert.ok(v.outputDirectory && v.buildCommand.includes(v.outputDirectory));
-  assert.ok(!fs.existsSync(path.join(ROOT, v.outputDirectory)) || fs.readdirSync(path.join(ROOT, v.outputDirectory)).length === 0);
+  // nothing from the repo is served as a plain file: the build makes an output folder holding only robots.txt
+  // (Vercel refuses an empty one: STATIC_BUILD_EMPTY_OUT_DIR)
+  assert.ok(v.outputDirectory && v.buildCommand.includes(`${v.outputDirectory}/robots.txt`));
+  assert.ok(!fs.existsSync(path.join(ROOT, v.outputDirectory)), 'the output folder is made by the build, not kept in the repo');
+  const out = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'vercel-build-'));
+  try {
+    require('node:child_process').execSync(v.buildCommand, { cwd: out, stdio: 'pipe' });
+    assert.deepEqual(fs.readdirSync(path.join(out, v.outputDirectory)), ['robots.txt']);
+    assert.match(fs.readFileSync(path.join(out, v.outputDirectory, 'robots.txt'), 'utf8'), /^User-agent: \*\nDisallow: \/api\/\n$/);
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
 
   const fn = v.functions['api/index.js'];
   const include = fn.includeFiles;
