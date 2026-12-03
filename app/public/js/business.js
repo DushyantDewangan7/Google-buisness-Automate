@@ -249,7 +249,7 @@
       el('p', { class: 'biz-links' },
         webUrl(current.mapsUri)
           ? el('a', { href: webUrl(current.mapsUri), target: '_blank', rel: 'noopener', text: 'Open on Google Maps' })
-          : el('span', { class: 'hint', text: 'Shows on Google Maps once it is verified.' }),
+          : el('span', { class: 'hint', text: 'No Google Maps link yet: Google adds one after it is verified, which can take a few days.' }),
         el('span', { class: 'hint', text: 'Managed by ' + current.connectionEmail })));
   }
 
