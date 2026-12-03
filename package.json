@@ -2,18 +2,24 @@
   "name": "shopmap-ready",
   "version": "0.1.0",
   "private": true,
-  "description": "Reads a hand-collected street audit of one lane and prints a Google Business Profile launch kit for one shopkeeper on it.",
+  "description": "ShopMap Ready (street audit + launch kit CLI) and LaneMap (a map of shops, homes for rent and other places, with admin review).",
   "main": "shopmap.js",
   "type": "commonjs",
   "engines": {
     "node": ">=20.12"
   },
   "scripts": {
+    "app": "node app/dev.js",
+    "app:start": "node app/server.js",
     "start": "node shopmap.js --data data.csv --target target_profile.csv",
     "badrows": "node shopmap.js --data tests/bad_rows.csv --no-db",
     "test": "node --test"
   },
   "dependencies": {
+    "@fontsource/hind-guntur": "^5.3.0",
+    "express": "^5.3.0",
+    "leaflet": "^1.9.4",
+    "multer": "^2.5.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {

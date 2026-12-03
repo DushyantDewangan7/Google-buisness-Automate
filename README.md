@@ -17,6 +17,92 @@ profile (`target_profile.csv`), and prints a Google Business Profile launch kit:
 Output: a terminal summary plus `output/launch_kit.html` (inline CSS, A4-friendly, no CDN). Every run is also saved to
 Postgres when `DATABASE_URL` is set.
 
+## LaneMap: post a place, the admin approves it, it shows on the map
+
+A web app where anyone can put a shop, a home for rent (To-Let) or any other place on an OpenStreetMap map. Sign in
+with Google, add 1–5 photos, set the pin, fill in the address and details, and send it. The pin can come from the
+photo's GPS, your current location, an address search, or a tap on the map. The place shows on the public map once
+the admin approves it.
+
+```bash
+npm install
+npm run app        # http://localhost:8000
+```
+
+- `/`: the public map. Filter by Shops, To-Let or Other; tap a board to see photos, Call, WhatsApp and directions.
+- `/post`: post a place (needs Google sign-in).
+- `/mine`: your places with their status (Waiting, On the map, Not approved plus the admin's reason). Edit and send again, or delete.
+- `/admin`: the admin's queue. Approve, reject with a reason, or take down a place that is already live.
+- `/business`: Google Business for your own shop. Answer reviews (by hand, or automatically with a reply for each
+  star rating), post offers and updates, put an approved shop on Google Maps and verify it. See below.
+
+It reads these keys from `.env`. Real environment variables win, and `ENV_FILE` points to a different file.
+
+| Key | |
+|---|---|
+| `GBP_OAUTH_CLIENT_ID`, `GBP_OAUTH_CLIENT_SECRET` | the Google OAuth client. Sign-in asks only for `openid email profile`; "Connect Google Business" on `/business` asks for `business.manage` with offline access |
+| `TOKEN_ENCRYPTION_KEY` | any long random text (at least 16 characters). It locks the saved Google Business connections (AES-256-GCM). Without it `/business` is switched off; if it changes, everyone has to connect again |
+| `AUTO_REPLY_MINUTES` | optional; how often auto-reply looks for new reviews (default 15; `0` = only when you press "Check now") |
+| `GBP_OAUTH_REDIRECT_URI` | the redirect URI registered on the OAuth client, e.g. `http://localhost:8000/oauth/callback`; the app serves that path and listens on its port |
+| `ADMIN_EMAIL` | the Google account that reviews listings. Without it nobody can approve anything |
+| `DATABASE_URL` | optional with `npm run app`: without it a local Postgres starts and keeps its data in `.pgdata-app/`. For Supabase, use the *Session pooler* string (Connect → Session pooler: `postgres.<ref>@aws-…pooler.supabase.com:5432`) plus `?sslmode=no-verify`. The direct `db.<ref>.supabase.co` address is IPv6-only and fails with `ENOTFOUND` on networks without IPv6 |
+| `UPLOADS_DIR` | optional; photos go to `uploads/` by default |
+| `HOST` | optional; by default the app listens on this computer only (127.0.0.1 and ::1) |
+| `APP_NAME`, `MAP_TILE_URL` | optional; default `LaneMap` and OpenStreetMap's standard tiles |
+
+- Port 8000 must be free: it is the address Google sends people back to after sign-in.
+- While the OAuth consent screen is in *Testing*, only the test users listed on it can sign in.
+- Map tiles come from `tile.openstreetmap.org` (no key). Its usage policy suits light use. For real traffic, set
+  `MAP_TILE_URL` to a tile provider you pay for or host yourself.
+- Address search calls OpenStreetMap's Nominatim from the browser, one request per click. With "Fill the address from
+  the map" on (the default), each pin move also asks Nominatim for that spot's address, once the pin has rested for
+  0.7 seconds. It fills the street, town and PIN code, except fields the person typed in, which keep their text.
+- Photos must be JPG or PNG, up to 8 MB each. The browser shrinks them to 1600 px. The server strips location and
+  other metadata before saving. Photos of a place that is not approved are visible only to its owner and the admin.
+
+### Google Business: reviews, star-based auto-reply, offers and updates, verification
+
+`/business` works on the signed-in person's own Google Business Profile. They press **Connect Google Business**,
+choose the Google account that manages their shop, and allow LaneMap to manage it. The connection is saved with its
+tokens locked by `TOKEN_ENCRYPTION_KEY`; nobody else's LaneMap account can use it, and **Disconnect** deletes it.
+
+- **Reviews**: every review with its stars, and the owner's reply. Reply, or delete a reply, from the page.
+- **Auto-reply**: a different reply for each star rating (5★ to 1★), or one reply for all. Replies can use
+  `{first_name}`, `{name}`, `{business}` and `{stars}`, and the page shows what a reviewer would get. A star left
+  blank is never answered automatically. Every few minutes (`AUTO_REPLY_MINUTES`) LaneMap reads the newest reviews and,
+  for each one, in this order:
+  - already answered on Google, or already handled here: left alone;
+  - written before auto-reply was switched on: left alone, unless "Also answer older reviews" is ticked;
+  - no reply set for its stars: waits for the owner;
+  - mentions a refund, the police, fraud, a complaint and the like: waits for the owner;
+  - "Let me check each reply first" ticked (the default): waits for the owner, with the reply already written;
+  - otherwise: the reply is posted.
+
+  Waiting reviews show under **Reviews**, where the owner edits and posts, or skips, each one. Every review is
+  recorded once, so nothing is answered twice, even if two checks overlap.
+- **Offers & updates**: post an update (text, an optional button such as Order online or Call now, an optional
+  photo link) or an offer (title up to 58 characters, start and end dates, optional times, coupon code, link and
+  terms). Posts on Google are listed and can be deleted.
+- **Put a place on Google Maps**: an approved LaneMap shop (not a home for rent) becomes a Google business: pick the
+  Google account, a Google category and the state; LaneMap sends the name, address, phone, pin and description.
+- **Verification**: shows whether Google has verified the business. If not, choose how Google sends the code (text
+  message, phone call, email or postcard, whatever Google offers for that business), then type the code in.
+
+Google Cloud setup, on the project that owns the OAuth client:
+
+1. Business Profile API access must be approved for the project (Google's access form; the quota of the
+   *My Business Account Management API* is 0 until it is).
+2. Enable *My Business Account Management API*, *My Business Business Information API*,
+   *My Business Verifications API* and *Google My Business API* (reviews and posts). If one is off, the page says
+   which one to switch on.
+3. On the OAuth consent screen, while it is in **Testing**: only the listed test users (up to 100) can connect,
+   Google shows them an "unverified app" warning, and their connection stops working after 7 days, so they connect
+   again. To let any business connect, publish the app: it needs a finished Branding page (home page, privacy
+   policy, a domain you own) and Google's verification of the `business.manage` scope.
+
+What it does not do: it cannot write replies with AI (they are your words), it does not answer Q&A or messages, and
+Google decides when a new business appears on Maps.
+
 ## Run
 
 Node 20.12+ (built and tested on Node 24).
@@ -142,6 +228,15 @@ node shopmap.js --target target_profile.gbp.csv   # run the seven checks on what
 | `data.csv`, `target_profile.csv` | the walk (header rows only until typed up) |
 | `tests/bad_rows.csv` | three good rows + the six deliberate breakages |
 | `tests/fixtures/` | synthetic lane and profiles for the tests — not fieldwork |
+| `app/server.js` | LaneMap: Google sign-in, sessions, listings and admin API, page and photo serving |
+| `app/store.js`, `app/listings.js`, `app/photos.js`, `app/auth.js` | LaneMap's Postgres store, form rules, photo checks and metadata stripping, Google sign-in |
+| `app/business.js`, `app/business-routes.js` | Google Business Profile API calls (accounts, locations, categories, verification, reviews, posts) and the `/business` API |
+| `app/replies.js`, `app/autoreply.js`, `app/posts.js` | reply rules by star, the auto-reply job and its timer, offer and update rules |
+| `app/connections.js`, `app/secretbox.js` | fresh access tokens for a saved connection; AES-256-GCM locking of the saved tokens |
+| `app/dev.js` | `npm run app`: loads `.env`, starts a local Postgres if `DATABASE_URL` is unset, then the server |
+| `app/public/` | the five pages (map, post, my places, admin, Google Business) with their CSS and JS; no build step |
+| `tests/app/` | LaneMap tests: photos, form rules, Google Business, and the whole API against a real Postgres and fake Google servers |
+| `docs/superpowers/specs/` | LaneMap's design notes |
 | `output/launch_kit.html` | the printed kit |
 
 ## What this gets wrong

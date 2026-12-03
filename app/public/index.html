@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LaneMap — shops, homes for rent and places near you</title>
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+</head>
+<body class="page-map">
+  <header class="topbar" id="topbar"></header>
+  <main class="map-wrap">
+    <h1 class="visually-hidden">Map of shops, homes for rent and other places</h1>
+    <div id="map" aria-label="Map"></div>
+    <div class="filters" id="filters" role="group" aria-label="Show on the map"></div>
+    <div class="map-note" id="map-note" hidden></div>
+    <aside class="sheet" id="sheet" aria-label="Place details" tabindex="-1"></aside>
+  </main>
+  <script src="/vendor/leaflet/leaflet.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/map.js"></script>
+</body>
+</html>
