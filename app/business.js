@@ -15,6 +15,8 @@ const GOOGLE_APIS = {
   v4: 'https://mybusiness.googleapis.com/v4',
 };
 const READ_MASK = 'name,title,storefrontAddress,metadata,phoneNumbers,categories';
+/** Words a category search skips when it tries a phrase word by word. */
+const LITTLE_WORDS = new Set(['and', 'the', 'for', 'with', 'near', 'all', 'our', 'any']);
 const MAX_PAGES = 25;
 const API_NAMES = {
   'mybusinessverifications.googleapis.com': 'My Business Verifications API',
@@ -133,18 +135,18 @@ function createBusinessApi({ endpoints = {}, fetchImpl = fetch } = {}) {
     return (await listAccountsAndLocations(token)).locations;
   }
 
-  async function searchCategories(token, query) {
-    const q = String(query || '').replace(/["\\]/g, '').trim().slice(0, 60);
-    if (q.length < 2) return [];
-    const want = q.toLowerCase();
-    // Google lists matches alphabetically, so a common word buries its own category: "Restaurant" is #296 of 399.
-    // Read up to 5 pages of 100, stopping once the exact name shows up, then put the closest names first.
+  /**
+   * Google's categories whose names contain `text`, up to `pages` pages of 100. Google lists them alphabetically,
+   * so a common word buries its own category ("Restaurant" is #296 of 399): stop once the exact name shows up.
+   */
+  async function categoryPages(token, text, pages) {
+    const want = text.toLowerCase();
     const found = [];
     let pageToken = '';
-    for (let page = 0; page < 5; page++) {
+    for (let page = 0; page < pages; page++) {
       const u = new URL(`${ep.info}/categories`);
       // Google accepts only `displayName` (capital N); the quotes let several words through ("hardware store")
-      const params = { regionCode: 'IN', languageCode: 'en', view: 'BASIC', pageSize: '100', filter: `displayName="${q}"` };
+      const params = { regionCode: 'IN', languageCode: 'en', view: 'BASIC', pageSize: '100', filter: `displayName="${text}"` };
       if (pageToken) params.pageToken = pageToken;
       u.search = new URLSearchParams(params).toString();
       const body = await call('GET', u, token);
@@ -152,15 +154,41 @@ function createBusinessApi({ endpoints = {}, fetchImpl = fetch } = {}) {
       pageToken = body.nextPageToken || '';
       if (!pageToken || found.some((c) => String(c.displayName).toLowerCase() === want)) break;
     }
-    const rank = (name) => {
-      const n = String(name).toLowerCase();
-      if (n === want) return 0;
-      if (n.startsWith(want)) return 1;
-      return n.split(/\s+/).some((w) => w.startsWith(want)) ? 2 : 3;
-    };
-    return found
-      .map((c, i) => ({ c, i, r: rank(c.displayName) }))
-      .sort((a, b) => a.r - b.r || a.i - b.i)
+    return found;
+  }
+
+  /** 0 the name itself, 1 starts with it, 2 a word starts with it, 3 anywhere else. */
+  function closeness(name, text) {
+    const n = String(name).toLowerCase();
+    const t = text.toLowerCase();
+    if (n === t) return 0;
+    if (n.startsWith(t)) return 1;
+    return n.split(/\s+/).some((w) => w.startsWith(t)) ? 2 : 3;
+  }
+
+  async function searchCategories(token, query) {
+    const q = String(query || '').replace(/["\\]/g, '').trim().slice(0, 60);
+    if (q.length < 2) return [];
+    const found = (await categoryPages(token, q, 5)).map((c, i) => ({ c, i, w: 0, r: closeness(c.displayName, q) }));
+    if (!found.length) {
+      // Google matches the whole phrase, and LaneMap categories are free text ("Hardware, paints and pipes",
+      // "Funtion hall"): try the words one by one, plurals as singular (Google has "Paint store", not "Paints").
+      const words = [...new Set(q.toLowerCase().split(/[^\p{L}\p{N}]+/u)
+        .filter((w) => w.length >= 3 && !LITTLE_WORDS.has(w))
+        .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)))]
+        .filter((w) => w !== q.toLowerCase())
+        .slice(0, 4);
+      for (const [w, word] of words.entries()) {
+        (await categoryPages(token, word, 2)).forEach((c, i) => found.push({ c, i, w, r: closeness(c.displayName, word) }));
+      }
+    }
+    const best = new Map(); // a category found by two words keeps its closest match
+    for (const f of found) {
+      const b = best.get(f.c.name);
+      if (!b || f.r < b.r || (f.r === b.r && f.w < b.w)) best.set(f.c.name, f);
+    }
+    return [...best.values()]
+      .sort((a, b) => a.r - b.r || a.w - b.w || a.i - b.i)
       .slice(0, 20)
       .map(({ c }) => ({ name: c.name, displayName: c.displayName }));
   }

@@ -99,6 +99,7 @@ function startFakeBusiness({ verificationsOff = false } = {}) {
         { name: 'categories/gcid:hardware_store', displayName: 'Hardware store' },
         { name: 'categories/gcid:paint_store', displayName: 'Paint store' },
         { name: 'categories/gcid:grocery_store', displayName: 'Grocery store' },
+        { name: 'categories/gcid:banquet_hall', displayName: 'Banquet hall' },
         { name: 'categories/gcid:restaurant', displayName: 'Restaurant' },
         { name: 'categories/gcid:restaurant_supply_store', displayName: 'Restaurant supply store' },
         // like Google's many "<cuisine> restaurant" types, which bury plain "Restaurant" pages deep
