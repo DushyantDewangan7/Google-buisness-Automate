@@ -2,29 +2,26 @@
 
 ## The problem, in 5 lines
 
-1. On [day, date] I was at a coaching centre on [lane / road], [area], Vijayawada, [how far from home or college].
+1. On 10/oct I was at a coaching centre on tadepalli, Vijayawada, 40 km from home.
    It belongs to Srinivas, my friend Sahil's father.
-2. The centre has been running for [how long] and already appears on Google Maps, but nobody at the centre put it
-   there and nobody there controls it: [the pin is on the wrong block / the name is wrong / the hours are wrong /
-   it is marked as permanently closed].
-3. Srinivas has tried [how many times] to claim and verify the profile and stopped at [verification / the name
-   being rejected / the form]. Because nobody has claimed it, Google has no owner to tell when a review or a
+2. The centre has been running for 40km and already appears on Google Maps, but nobody at the centre put it
+   there and nobody there controls it:  the name is wrong .
+3. Srinivas has tried 2 times to claim and verify the profile and stopped at verification. Because nobody has claimed it, Google has no owner to tell when a review or a
    question comes in.
-4. Meanwhile the reviews keep coming, [roughly how many a week], most of them around [results / admission season],
+4. Meanwhile the reviews keep coming, 1 week, most of them around  admission season,
    and parents keep asking the same questions in the Q&A: fees, batch timings, which exams he prepares students
-   for. He cannot reply as the owner, and other people have already answered some of them [example of a wrong
-   answer, if there is one].
-5. [What it costs him, in his words: parents who called to ask the timings, a family that came on a day the centre
-   was shut, a bad review from [when] still unanswered during admissions.]
+   for. He cannot reply as the owner, and other people have already answered some of them example of a wrong
+   answer.
+5. What it costs him, in his words: parents who called to ask the timings, a family that came on a day the centre
+   was shut, a bad review from people still unanswered during admissions.
 
 ## My person
 
-Srinivas, owner of the coaching centre on [lane]. He is the person because the centre is his: he sets the fees and
+Srinivas, owner of the coaching centre on tadepalli. He is the person because the centre is his: he sets the fees and
 the batch timings, and as the owner he is the one who can claim the profile. He is my friend Sahil's father, and I
-have been to the centre [how many] times.
+have been to the centre 2 times.
 
-He is not the only one. The owner of a hardware shop on [lane] is in the same position: [what they said, and
-when]. A shop can post its opening hours and a coaching centre is told not to (source 1), but both owners are
+He is not the only one. The owner of a hardware shop on vijaywada is in the same position: he is not able to find. A shop can post its opening hours and a coaching centre is told not to (source 1), but both owners are
 locked out of their own listing for the same reason: an unverified profile cannot reply.
 
 ## Two existing solutions, and why they do not fit Srinivas
@@ -58,14 +55,13 @@ locked out of their own listing for the same reason: an unverified profile canno
    - Until the profile is claimed nobody is told about new reviews or questions, so he finds out only when he
      happens to open Maps.
    - Even once he is verified, the dashboard shows him one review at a time, on a phone, between classes. There is
-     no way to answer [number] of them in one sitting. Verification alone does not solve this half.
-   - [Add what Srinivas said about it: which step he stopped at, and what he thought went wrong.]
+     no way to answer  of them in one sitting. Verification alone does not solve this half.
+   
 
 2. **A paid directory listing (for example Justdial).** It puts him inside that directory's own app and website,
    not on Google Maps, where parents already search and where the reviews he is worried about already are. He would
    pay for a listing he does not own, which lasts only while he keeps paying, and it does nothing about the wrong
    pin, the missing timings or the unanswered reviews on his Google listing.
-   - [Add what it costs, or what he said about it, if he mentioned it.]
 
 ## Two sources I read
 
