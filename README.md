@@ -41,7 +41,7 @@ It reads these keys from `.env`. Real environment variables win, and `ENV_FILE` 
 | `GBP_OAUTH_CLIENT_ID`, `GBP_OAUTH_CLIENT_SECRET` | the Google OAuth client, used for sign-in only (scopes `openid email profile`) |
 | `GBP_OAUTH_REDIRECT_URI` | the redirect URI registered on the OAuth client, e.g. `http://localhost:8000/oauth/callback`; the app serves that path and listens on its port |
 | `ADMIN_EMAIL` | the Google account that reviews listings. Without it nobody can approve anything |
-| `DATABASE_URL` | optional with `npm run app`: without it a local Postgres starts and keeps its data in `.pgdata-app/` |
+| `DATABASE_URL` | optional with `npm run app`: without it a local Postgres starts and keeps its data in `.pgdata-app/`. For Supabase, use the *Session pooler* string (Connect → Session pooler: `postgres.<ref>@aws-…pooler.supabase.com:5432`) plus `?sslmode=no-verify`. The direct `db.<ref>.supabase.co` address is IPv6-only and fails with `ENOTFOUND` on networks without IPv6 |
 | `UPLOADS_DIR` | optional; photos go to `uploads/` by default |
 | `HOST` | optional; by default the app listens on this computer only (127.0.0.1 and ::1) |
 | `APP_NAME`, `MAP_TILE_URL` | optional; default `LaneMap` and OpenStreetMap's standard tiles |
