@@ -42,11 +42,12 @@ It reads these keys from `.env`. Real environment variables win, and `ENV_FILE` 
 |---|---|
 | `GBP_OAUTH_CLIENT_ID`, `GBP_OAUTH_CLIENT_SECRET` | the Google OAuth client. Sign-in asks only for `openid email profile`; "Connect Google Business" on `/business` asks for `business.manage` with offline access |
 | `TOKEN_ENCRYPTION_KEY` | any long random text (at least 16 characters). It locks the saved Google Business connections (AES-256-GCM). Without it `/business` is switched off; if it changes, everyone has to connect again |
-| `AUTO_REPLY_MINUTES` | optional; how often auto-reply looks for new reviews (default 15; `0` = only when you press "Check now") |
+| `AUTO_REPLY_MINUTES` | optional; how often auto-reply looks for new reviews (default 15; `0` = only when you press "Check for new reviews now"). Not used on Vercel, which runs it from Vercel Cron |
 | `GBP_OAUTH_REDIRECT_URI` | the redirect URI registered on the OAuth client, e.g. `http://localhost:8000/oauth/callback`; the app serves that path and listens on its port |
 | `ADMIN_EMAIL` | the Google account that reviews listings. Without it nobody can approve anything |
 | `DATABASE_URL` | optional with `npm run app`: without it a local Postgres starts and keeps its data in `.pgdata-app/`. For Supabase, use the *Session pooler* string (Connect → Session pooler: `postgres.<ref>@aws-…pooler.supabase.com:5432`) plus `?sslmode=no-verify`. The direct `db.<ref>.supabase.co` address is IPv6-only and fails with `ENOTFOUND` on networks without IPv6 |
-| `UPLOADS_DIR` | optional; photos go to `uploads/` by default |
+| `UPLOADS_DIR` | optional; only for photos an older version saved as files (`uploads/` by default). Photos are kept in the database; `npm run app:import-photos` moves old ones in |
+| `CRON_SECRET` | on Vercel: any long random text. Vercel Cron sends it to `/api/cron/auto-reply`; without it that address refuses everyone |
 | `HOST` | optional; by default the app listens on this computer only (127.0.0.1 and ::1) |
 | `APP_NAME`, `MAP_TILE_URL` | optional; default `LaneMap` and OpenStreetMap's standard tiles |
 
@@ -57,8 +58,31 @@ It reads these keys from `.env`. Real environment variables win, and `ENV_FILE` 
 - Address search calls OpenStreetMap's Nominatim from the browser, one request per click. With "Fill the address from
   the map" on (the default), each pin move also asks Nominatim for that spot's address, once the pin has rested for
   0.7 seconds. It fills the street, town and PIN code, except fields the person typed in, which keep their text.
-- Photos must be JPG or PNG, up to 8 MB each. The browser shrinks them to 1600 px. The server strips location and
-  other metadata before saving. Photos of a place that is not approved are visible only to its owner and the admin.
+- Photos must be JPG or PNG, up to 8 MB each. The browser shrinks them to 1280 px. The server strips location and
+  other metadata and saves them in the database. Photos of a place that is not approved are visible only to its owner
+  and the admin.
+
+### Put it on Vercel
+
+The repo deploys to Vercel as it is: `vercel.json` sends every path to one function (`api/index.js`) that runs the
+same Express app, and the build serves no repo files directly. Photos are kept in Postgres because Vercel keeps no files.
+
+1. In Vercel, open the project → Settings → Environment Variables and add `GBP_OAUTH_CLIENT_ID`,
+   `GBP_OAUTH_CLIENT_SECRET`, `GBP_OAUTH_REDIRECT_URI`, `DATABASE_URL`, `ADMIN_EMAIL`, `TOKEN_ENCRYPTION_KEY` and
+   `CRON_SECRET`. Then redeploy (Deployments → ⋯ → Redeploy): settings reach only new deployments.
+   - `GBP_OAUTH_REDIRECT_URI`: the Vercel address plus the same path as locally, e.g.
+     `https://<project>.vercel.app/oauth/callback`. Add that exact address to the OAuth client's *Authorized redirect
+     URIs* in Google Cloud, or Google refuses the sign-in.
+   - `DATABASE_URL`: for Supabase, the *Transaction pooler* string (Connect → Transaction pooler, port 6543) plus
+     `?sslmode=no-verify`. It suits many short-lived Vercel instances.
+   - `CRON_SECRET`: any long random text. Vercel Cron calls `/api/cron/auto-reply` once a day (02:30 UTC), the most
+     its free plan allows; "Check for new reviews now" on `/business` works any time. On a paid plan, set the schedule in
+     `vercel.json` to `*/15 * * * *`.
+2. If places were posted before photos moved into the database, run `npm run app:import-photos` once on the computer
+   that has their `uploads/` folder, with `DATABASE_URL` set to the same database.
+
+- Vercel accepts requests up to 4.5 MB; five 1280 px photos come to about 2 MB.
+- Until the settings are there, every page says which ones are missing, instead of Vercel's 404.
 
 ### Google Business: reviews, star-based auto-reply, offers and updates, verification
 
@@ -231,9 +255,11 @@ node shopmap.js --target target_profile.gbp.csv   # run the seven checks on what
 | `app/server.js` | LaneMap: Google sign-in, sessions, listings and admin API, page and photo serving |
 | `app/store.js`, `app/listings.js`, `app/photos.js`, `app/auth.js` | LaneMap's Postgres store, form rules, photo checks and metadata stripping, Google sign-in |
 | `app/business.js`, `app/business-routes.js` | Google Business Profile API calls (accounts, locations, categories, verification, reviews, posts) and the `/business` API |
-| `app/replies.js`, `app/autoreply.js`, `app/posts.js` | reply rules by star, the auto-reply job and its timer, offer and update rules |
+| `app/replies.js`, `app/autoreply.js`, `app/posts.js` | reply rules by star, the auto-reply job (a timer locally, Vercel Cron on Vercel), offer and update rules |
 | `app/connections.js`, `app/secretbox.js` | fresh access tokens for a saved connection; AES-256-GCM locking of the saved tokens |
 | `app/dev.js` | `npm run app`: loads `.env`, starts a local Postgres if `DATABASE_URL` is unset, then the server |
+| `api/index.js`, `app/vercel.js`, `vercel.json` | LaneMap on Vercel: one function for every path, the missing-settings page, the daily auto-reply cron |
+| `app/import-photos.js` | `npm run app:import-photos`: moves photos an older version saved in `uploads/` into the database |
 | `app/public/` | the five pages (map, post, my places, admin, Google Business) with their CSS and JS; no build step |
 | `tests/app/` | LaneMap tests: photos, form rules, Google Business, and the whole API against a real Postgres and fake Google servers |
 | `docs/superpowers/specs/` | LaneMap's design notes |

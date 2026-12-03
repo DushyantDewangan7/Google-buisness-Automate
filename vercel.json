@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "node -e \"require('fs').mkdirSync('vercel-static',{recursive:true})\"",
+  "outputDirectory": "vercel-static",
+  "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "{app/public/**,node_modules/leaflet/dist/**,node_modules/@fontsource/hind-guntur/files/**}",
+      "maxDuration": 60
+    }
+  },
+  "crons": [{ "path": "/api/cron/auto-reply", "schedule": "30 2 * * *" }]
+}

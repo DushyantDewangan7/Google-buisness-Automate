@@ -9,7 +9,9 @@ const { startTestPostgres, freePort } = require('../helpers/pg.js');
 const { startFakeOidc } = require('../helpers/fakeOidc.js');
 const { makeJpeg, makePng } = require('../helpers/images.js');
 const { readGps } = require('../../app/public/js/exif-gps.js');
+const { Pool } = require('pg');
 const { startServer } = require('../../app/server.js');
+const { importPhotos } = require('../../app/import-photos.js');
 
 const USERS = {
   alice: { sub: 'g-alice', email: 'alice@example.com', email_verified: true, name: 'Alice', picture: 'https://lh3.googleusercontent.com/a/alice' },
@@ -19,7 +21,7 @@ const USERS = {
 };
 const CALLBACK = '/oauth/google/callback';
 
-let pg, oidc, app, origin, uploads;
+let pg, oidc, app, origin, uploads, sql;
 
 test.before(async () => {
   pg = await startTestPostgres();
@@ -27,6 +29,7 @@ test.before(async () => {
   const port = await freePort();
   origin = `http://127.0.0.1:${port}`;
   uploads = fs.mkdtempSync(path.join(os.tmpdir(), 'listings-uploads-'));
+  sql = new Pool({ connectionString: pg.url, max: 2 });
   app = await startServer({
     databaseUrl: pg.url,
     host: '127.0.0.1',
@@ -40,6 +43,7 @@ test.before(async () => {
 
 test.after(async () => {
   await app?.close();
+  await sql?.end();
   await oidc?.close();
   await pg?.stop();
   fs.rmSync(uploads, { recursive: true, force: true });
@@ -97,7 +101,9 @@ function form(fields, photos = [makeJpeg({ gps: { lat: 16.5062, lng: 80.648 }, c
   return f;
 }
 
-const uploadedFiles = () => fs.readdirSync(uploads);
+// Photos live in Postgres (Vercel keeps no files); the uploads folder only serves photos an older version saved there.
+const storedPhotos = async () => (await sql.query('SELECT id, file, data FROM listing_photos ORDER BY id')).rows;
+const filesOnDisk = () => fs.readdirSync(uploads);
 
 // ---------- tests ----------
 
@@ -172,7 +178,8 @@ test('posting needs sign-in and must come from the app itself', async () => {
   assert.equal((await api('POST', '/api/listings', { body: form(SHOP) })).status, 401);
   assert.equal((await api('POST', '/api/listings', { cookie: alice, body: form(SHOP), sendOrigin: 'https://evil.example' })).status, 403);
   assert.equal((await api('POST', '/api/listings', { cookie: alice, body: form(SHOP), sendOrigin: null })).status, 403);
-  assert.deepEqual(uploadedFiles(), []);
+  assert.deepEqual(await storedPhotos(), []);
+  assert.deepEqual(filesOnDisk(), []);
 });
 
 let aliceShopId;
@@ -189,9 +196,11 @@ test('a new listing waits for review; its photo is cleaned and private until app
   assert.equal(l.phone, '9876543210');
   assert.equal(l.photos.length, 1);
 
-  const files = uploadedFiles();
-  assert.equal(files.length, 1);
-  const saved = fs.readFileSync(path.join(uploads, files[0]));
+  const stored = await storedPhotos();
+  assert.equal(stored.length, 1);
+  assert.deepEqual(filesOnDisk(), [], 'nothing is written to disk');
+  assert.match(stored[0].file, /^[0-9a-f]{32}\.jpg$/);
+  const saved = stored[0].data;
   assert.equal(readGps(saved), null);
   assert.ok(!saved.includes('Test Road'));
 
@@ -212,7 +221,7 @@ test('a new listing waits for review; its photo is cleaned and private until app
 
 test('wrong input comes back as a message per field, and nothing is saved', async () => {
   const alice = await login('alice');
-  const before = uploadedFiles().length;
+  const before = (await storedPhotos()).length;
   const empty = await api('POST', '/api/listings', { cookie: alice, body: form({}) });
   assert.equal(empty.status, 400);
   assert.deepEqual(Object.keys(empty.json.errors).sort(), ['address_line', 'city', 'location', 'title', 'type']);
@@ -227,7 +236,7 @@ test('wrong input comes back as a message per field, and nothing is saved', asyn
   const png = await api('POST', '/api/listings', { cookie: alice, body: form(HOME, [{ data: makePng({ text: true }), type: 'image/png', name: 'h.png' }], { rent: '' }) });
   assert.match(png.json.errors.rent, /monthly rent/);
 
-  assert.equal(uploadedFiles().length, before);
+  assert.equal((await storedPhotos()).length, before);
   assert.equal((await api('GET', '/api/my/listings', { cookie: alice })).json.listings.length, 1);
 });
 
@@ -296,9 +305,9 @@ test('nobody can edit or delete someone else\'s listing; deleting removes the ph
   assert.equal((await api('DELETE', `/api/listings/${aliceShopId}`, { cookie: bob })).status, 404);
 
   const shop = (await api('GET', `/api/listings/${aliceShopId}`, { cookie: alice })).json.listing;
-  const before = uploadedFiles().length;
+  const before = (await storedPhotos()).length;
   assert.equal((await api('DELETE', `/api/listings/${aliceShopId}`, { cookie: alice })).status, 204);
-  assert.equal(uploadedFiles().length, before - shop.photos.length);
+  assert.equal((await storedPhotos()).length, before - shop.photos.length);
   assert.equal((await fetch(`${origin}${shop.photos[0].url}`, { headers: { cookie: alice } })).status, 404);
 
   const bobs = (await api('POST', '/api/listings', { cookie: bob, body: form({ ...SHOP, title: 'Bob Tea Stall', type: 'other', category: 'Tea stall' }) })).json.listing;
@@ -338,6 +347,34 @@ test('will not start on a port another program already answers on, even one list
     await new Promise((r) => other.close(r));
   }
   assert.match(error?.message || 'it started anyway', /port \d+ is busy/);
+});
+
+test('a photo an older version saved as a file still shows, and the importer moves it into the database', async () => {
+  const alice = await login('alice');
+  const l = (await api('POST', '/api/listings', { cookie: alice, body: form({ ...SHOP, title: 'Old Photo Shop' }) })).json.listing;
+  const [{ id, file, data }] = (await sql.query('SELECT id, file, data FROM listing_photos WHERE listing_id = $1', [l.id])).rows;
+  // what an older LaneMap left behind: the bytes in the uploads folder, nothing in the row
+  fs.writeFileSync(path.join(uploads, file), data);
+  await sql.query('UPDATE listing_photos SET data = NULL WHERE id = $1', [id]);
+  const photo = async () => {
+    const r = await fetch(`${origin}${l.photos[0].url}`, { headers: { cookie: alice } });
+    return { status: r.status, type: r.headers.get('content-type'), bytes: Buffer.from(await r.arrayBuffer()) };
+  };
+  let got = await photo();
+  assert.equal(got.status, 200);
+  assert.ok(got.bytes.equals(data));
+
+  assert.deepEqual(await importPhotos(sql, uploads), { imported: 1, missing: [] });
+  fs.rmSync(path.join(uploads, file));
+  got = await photo();
+  assert.equal(got.status, 200);
+  assert.equal(got.type, 'image/jpeg');
+  assert.ok(got.bytes.equals(data));
+  assert.deepEqual(await importPhotos(sql, uploads), { imported: 0, missing: [] }, 'running it again changes nothing');
+
+  await sql.query('UPDATE listing_photos SET data = NULL WHERE id = $1', [id]);
+  assert.deepEqual(await importPhotos(sql, uploads), { imported: 0, missing: [file] }, 'a lost file is named, not fatal');
+  assert.equal((await api('DELETE', `/api/listings/${l.id}`, { cookie: alice })).status, 204);
 });
 
 test('signing out ends the session', async () => {

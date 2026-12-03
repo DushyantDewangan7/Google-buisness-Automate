@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS listing_photos (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS listing_photos_listing_idx ON listing_photos (listing_id, position);
+-- The photo itself (Vercel keeps no files). NULL only for photos an older version saved in the uploads folder.
+ALTER TABLE listing_photos ADD COLUMN IF NOT EXISTS data BYTEA;
 
 -- Google Business Profile: a user's connected Google accounts (tokens sealed with TOKEN_ENCRYPTION_KEY).
 CREATE TABLE IF NOT EXISTS business_connections (
@@ -236,9 +238,10 @@ const listMine = (db, ownerId) => queryListings(db, 'l.owner_id = $1', [ownerId]
 const listForAdmin = (db, status) =>
   queryListings(db, 'l.status = $1', [status], status === 'pending' ? 'l.updated_at ASC' : 'l.updated_at DESC');
 
-async function insertPhotos(client, listingId, files, startAt) {
-  for (const [i, file] of files.entries()) {
-    await client.query('INSERT INTO listing_photos (listing_id, file, position) VALUES ($1, $2, $3)', [listingId, file, startAt + i]);
+/** `photos` are { file, data }: a unique name (its extension gives the image type) and the cleaned bytes. */
+async function insertPhotos(client, listingId, photos, startAt) {
+  for (const [i, p] of photos.entries()) {
+    await client.query('INSERT INTO listing_photos (listing_id, file, data, position) VALUES ($1, $2, $3, $4)', [listingId, p.file, p.data, startAt + i]);
   }
 }
 
@@ -256,23 +259,23 @@ async function createListing(db, ownerId, value, files) {
 }
 
 /**
- * Owner edit: new values, keep the listed photo ids, add new files; the listing goes back to review.
- * Returns { listing, removedFiles } or null when the listing is not this owner's.
+ * Owner edit: new values, keep the listed photo ids, add new photos ({ file, data }); the listing goes back to review.
+ * Returns { listing, removedFiles } (removed photo names, for any old copies in the uploads folder) or null when the listing is not this owner's.
  * Throws { code: 'PHOTO_COUNT' } when the result would have no photos or more than `maxPhotos`.
  */
-async function updateListing(db, id, ownerId, value, keepIds, newFiles, maxPhotos) {
+async function updateListing(db, id, ownerId, value, keepIds, newPhotos, maxPhotos) {
   const removedFiles = await transaction(db, async (client) => {
     const owned = await client.query('SELECT id FROM listings WHERE id = $1 AND owner_id = $2 FOR UPDATE', [id, ownerId]);
     if (!owned.rows.length) return null;
     const { rows: photos } = await client.query('SELECT id, file FROM listing_photos WHERE listing_id = $1 ORDER BY position, id', [id]);
     const keep = photos.filter((p) => keepIds.includes(Number(p.id)));
-    if (keep.length + newFiles.length < 1 || keep.length + newFiles.length > maxPhotos) {
+    if (keep.length + newPhotos.length < 1 || keep.length + newPhotos.length > maxPhotos) {
       throw Object.assign(new Error('photo count'), { code: 'PHOTO_COUNT' });
     }
     const drop = photos.filter((p) => !keep.includes(p));
     if (drop.length) await client.query('DELETE FROM listing_photos WHERE id = ANY($1::bigint[])', [drop.map((p) => p.id)]);
     for (const [i, p] of keep.entries()) await client.query('UPDATE listing_photos SET position = $2 WHERE id = $1', [p.id, i]);
-    await insertPhotos(client, id, newFiles, keep.length);
+    await insertPhotos(client, id, newPhotos, keep.length);
     await client.query(
       `UPDATE listings SET ${FIELDS.map((f, i) => `${f} = $${i + 2}`).join(', ')},
               status = 'pending', reject_reason = NULL, reviewed_at = NULL, updated_at = now()
@@ -285,7 +288,7 @@ async function updateListing(db, id, ownerId, value, keepIds, newFiles, maxPhoto
   return { listing: await getListing(db, id), removedFiles };
 }
 
-/** Delete a listing (owner, or anyone when ownerId is null = admin). Returns its photo files, or null. */
+/** Delete a listing (owner, or anyone when ownerId is null = admin). Returns its photo names (for old copies in the uploads folder), or null. */
 async function deleteListing(db, id, ownerId) {
   return transaction(db, async (client) => {
     const target = await client.query(
@@ -315,7 +318,7 @@ async function review(db, id, status, reason) {
 
 async function photoById(db, photoId) {
   const { rows } = await db.query(
-    `SELECT p.file, l.status, l.owner_id FROM listing_photos p JOIN listings l ON l.id = p.listing_id WHERE p.id = $1`,
+    `SELECT p.file, p.data, l.status, l.owner_id FROM listing_photos p JOIN listings l ON l.id = p.listing_id WHERE p.id = $1`,
     [photoId]
   );
   return rows.length ? { ...rows[0], owner_id: Number(rows[0].owner_id) } : null;

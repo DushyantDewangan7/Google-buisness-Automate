@@ -11,6 +11,7 @@
   "scripts": {
     "app": "node app/dev.js",
     "app:start": "node app/server.js",
+    "app:import-photos": "node app/import-photos.js",
     "start": "node shopmap.js --data data.csv --target target_profile.csv",
     "badrows": "node shopmap.js --data tests/bad_rows.csv --no-db",
     "test": "node --test"
