@@ -2,6 +2,7 @@
 **Lane:** [LANE], Vijayawada
 **Shopkeeper:** [NAME], [ROLE]
 **Walked:** [DATE, e.g. Wednesday 2 December 2026, 18:00–19:30]
+**Screen recording (3 min):** [LINK]
 
 # ShopMap Ready
 
@@ -16,6 +17,14 @@ profile (`target_profile.csv`), and prints a Google Business Profile launch kit:
 
 Output: a terminal summary plus `output/launch_kit.html` (inline CSS, A4-friendly, no CDN). Every run is also saved to
 Postgres when `DATABASE_URL` is set.
+
+| Assignment step | Where |
+|---|---|
+| 1. Find and research | [`research.md`](research.md) |
+| 2. Go outside | [`fieldwork.md`](fieldwork.md), [`data.csv`](data.csv), [`target_profile.csv`](target_profile.csv), [`photos/`](photos/) |
+| 3. Build | [`shopmap.js`](shopmap.js), and below: [Run](#run), [Real output](#real-output), [What this gets wrong](#what-this-gets-wrong) |
+| 4. Reflect | [`reflection.md`](reflection.md), and the screen recording linked at the top |
+| AI chats | [`ai-chats/`](ai-chats/) |
 
 ## LaneMap: post a place, the admin approves it, it shows on the map
 
