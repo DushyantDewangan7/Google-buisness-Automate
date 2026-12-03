@@ -127,8 +127,9 @@
 
     sheet.replaceChildren(
       el('button', { class: 'sheet-close', type: 'button', 'aria-label': 'Close', text: '×', onclick: closeSheet }),
-      gallery,
-      l.photos.length > 1 ? el('p', { class: 'gallery-count', text: l.photos.length + ' photos — swipe to see more' }) : null,
+      gallery);
+    if (l.photos.length > 1) sheet.append(el('p', { class: 'gallery-count', text: l.photos.length + ' photos — swipe to see more' }));
+    sheet.append(
       el('div', { class: 'sheet-body' },
         el('div', null, el('span', { class: 'board ' + l.type }, el('span', { text: t.label }))),
         el('h2', { text: l.title }),
